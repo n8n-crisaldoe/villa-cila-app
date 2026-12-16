@@ -1,3 +1,8 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Villa Cila mini app</title>
 <meta name="claude:search" content="Prototype of a Telegram Mini App for running a vacation rental. Four tabs on a phone-sized screen: Today, Bookings, Money and Tasks, with sample data for a villa in Siargao. Tap items to expand bookings, confirm or cancel expenses and tick off tasks. Resembles a property-management app inside a chat bot.">
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -222,7 +227,7 @@ nav { background: #fff; }
 </style>
 
 <div class="stage"><div class="app" id="app">
-  <div class="proto">Prototype with sample data. Every change can be undone. Receipt reading is real: it uses Claude.</div>
+  <div class="proto">Prototype with sample data. Every change can be undone.</div>
   <header><div><h1 id="h-title">Today</h1><p id="h-sub"></p></div><div class="who2"><button class="bell" data-tab="urgent" aria-label="Open the urgent list"><svg viewBox="0 0 24 24"><path d="M6 17v-6a6 6 0 0112 0v6l2 2H4zM10 21h4"/></svg><i></i></button><span class="av" aria-label="Luis">LE</span></div></header>
   <main id="view" aria-live="polite"></main>
 </div></div>
@@ -546,7 +551,7 @@ document.addEventListener('input', function (ev) { var k = ev.target.dataset && 
 function render() {
   var s = SCREENS[state.tab];
   var isT = state.tab === 'today';
-  document.getElementById('h-title').textContent = isT ? 'Good afternoon, Luis!' : s[1];
+  document.getElementById('h-title').textContent = isT ? (function(){var h=new Date().getHours();return (h<12?'Good morning':h<18?'Good afternoon':'Good evening')+', Luis!';})() : s[1];
   document.getElementById('h-sub').textContent = isT ? "Here's what's happening at Villa Cila today." : s[2]();
   document.getElementById('view').innerHTML = s[0]() + linksBlock(state.tab);
   renderTabs();
