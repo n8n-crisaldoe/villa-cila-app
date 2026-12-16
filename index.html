@@ -227,8 +227,8 @@ nav { background: #fff; }
 </style>
 
 <div class="stage"><div class="app" id="app">
-  <div class="proto">Prototype with sample data. Every change can be undone.</div>
-  <header><div><h1 id="h-title">Today</h1><p id="h-sub"></p></div><div class="who2"><button class="bell" data-tab="urgent" aria-label="Open the urgent list"><svg viewBox="0 0 24 24"><path d="M6 17v-6a6 6 0 0112 0v6l2 2H4zM10 21h4"/></svg><i></i></button><span class="av" aria-label="Luis">LE</span></div></header>
+  <div class="proto" id="proto">Prototype with sample data. Every change can be undone.</div>
+  <header><div><h1 id="h-title">Today</h1><p id="h-sub"></p></div><div class="who2"><button class="bell" data-tab="urgent" aria-label="Open the urgent list"><svg viewBox="0 0 24 24"><path d="M6 17v-6a6 6 0 0112 0v6l2 2H4zM10 21h4"/></svg><i></i></button><span class="av" id="av" aria-label="You">LE</span></div></header>
   <main id="view" aria-live="polite"></main>
 </div></div>
 <nav aria-label="Sections"><div class="inner" role="tablist" id="tabs"></div></nav>
@@ -250,8 +250,14 @@ var peso = function (n) { return '₱' + Number(n).toLocaleString('en-US', { max
 var esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
 
 /* ---- sample data (drawn from the real sheets; the live app would read them through n8n) ---- */
+/* ---- today in Manila, and where the live data comes from ---- */
+var API_URL = 'https://villacila-automation.duckdns.org/webhook/villa-cila-miniapp';
+var TODAY_K = (function () { var d = new Date(Date.now() + 8 * 3600000); return d.toISOString().slice(0, 10); })();
+var TODAY_L = (function () { var M = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']; return M[+TODAY_K.slice(5, 7) - 1] + ' ' + (+TODAY_K.slice(8, 10)); })();
+var TODAY_LONG = (function () { var d = new Date(TODAY_K + 'T00:00:00Z'); return ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d.getUTCDay()] + ', ' + TODAY_L; })();
+var LIVE = { mode: 'sample', reason: '', at: '' };
 var state = {
-  tab: 'today', filter: 'upcoming', open: {}, activity: [], form: null, nextExp: 96, nextTask: 20, calM: 2026 * 12 + 11, calSel: '2026-12-16',
+  tab: 'today', filter: 'upcoming', open: {}, activity: [], form: null, nextExp: 96, nextTask: 20, calM: (+TODAY_K.slice(0, 4)) * 12 + (+TODAY_K.slice(5, 7)) - 1, calSel: TODAY_K, user: { firstName: 'Luis' }, money: null,
   bookings: [
     { id: 'BK-0023', ch: 'Airbnb', guest: 'Justin Victoria', type: 'Villa', inD: 'Dec 16', outD: 'Dec 22', nights: 6, guests: '2 guests', gross: 29490, net: 29490, status: 'Pending', credit: 'Dec 17', when: 'Arrives today' },
     { id: 'BK-0034', ch: 'Booking.com', guest: 'Booking.com guest 6216634999', type: '', inD: 'Dec 17', outD: '', nights: 0, guests: '', gross: 0, net: 0, status: 'Pending', credit: '', when: 'Tomorrow', needs: true },
@@ -345,7 +351,7 @@ var PATH = {
 function di(k) { return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + PATH[k] + '"/></svg>'; }
 function today() {
   var live = state.bookings.filter(function (b) { return b.status !== 'Cancelled'; });
-  var arrive = live.filter(function (b) { return b.inD === 'Dec 16'; }), leave = live.filter(function (b) { return b.outD === 'Dec 16'; });
+  var arrive = live.filter(function (b) { return (b.inISO || '') === TODAY_K || (!b.inISO && b.inD === TODAY_L); }), leave = live.filter(function (b) { return (b.outISO || '') === TODAY_K || (!b.outISO && b.outD === TODAY_L); });
   var gsum = function (l) { return l.reduce(function (n, b) { return n + (parseInt(b.guests, 10) || 0); }, 0); };
   var pend = live.filter(function (b) { return b.status === 'Pending' && b.net && b.credit; }), pendSum = pend.reduce(function (n, b) { return n + b.net; }, 0);
   var att = needsCount() + openTasks();
@@ -371,22 +377,22 @@ function today() {
     '<button class="qa" data-act="add-exp">' + di('doc') + 'Add expense</button><button class="qa" data-act="add-task">' + di('circ') + 'Add task</button>' +
     '<button class="qa" data-act="add-urgent">' + di('warn') + 'Add urgent item</button><button class="qa" data-act="open-calc">' + di('calc') + 'Fee calculator</button></div>' +
     '<a class="banner" href="#tasks"><div class="grow"><b>Keep Villa Cila guest-ready!</b><span>Check all tasks and prepare for new guests.</span></div><span class="go" aria-hidden="true">›</span></a></section>';
-  var spent = state.expenses.reduce(function (n, e) { return n + e.a; }, 0);
+  var spent = state.money ? state.money.spent : state.expenses.reduce(function (n, e) { return n + e.a; }, 0);
   h += '<section><div class="card"><div class="sech"><h2>Financial overview</h2><a class="more" href="#money">Open Money →</a></div><div class="fin">' +
-    '<div class="t-g" style="color:#1B6B42">' + di('inbox') + '<b style="color:var(--ink)">' + peso(14615) + '</b><span>Received</span></div>' +
-    '<div style="color:#1F5C9E">' + di('wallet') + '<b style="color:var(--ink)">' + peso(40014) + '</b><span>Expected</span></div>' +
+    '<div class="t-g" style="color:#1B6B42">' + di('inbox') + '<b style="color:var(--ink)">' + peso(state.money ? state.money.received : 14615) + '</b><span>Received</span></div>' +
+    '<div style="color:#1F5C9E">' + di('wallet') + '<b style="color:var(--ink)">' + peso(state.money ? state.money.expected : 40014) + '</b><span>Expected</span></div>' +
     '<div style="color:#8A4B05">' + di('scale') + '<b style="color:var(--ink)">' + peso(spent) + '</b><span>Spent</span></div></div></div></section>';
   return h + activityBlock();
 }
 
 /* ---- mini calendar: one month at a time, booked nights shaded, tap a day to see who comes and goes ---- */
 var MN = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'], MFULL = ['January','February','March','April','May','June','July','August','September','October','November','December'];
-function parseD(t) { var m = String(t).match(/^(\w{3}) (\d+)$/); if (!m) return null; var mo = MN.indexOf(m[1]); return new Date(Date.UTC(mo < 6 ? 2027 : 2026, mo, +m[2])); }
+function parseD(t) { var q = String(t || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); if (q) return new Date(Date.UTC(+q[1], +q[2] - 1, +q[3])); var m = String(t).match(/^(\w{3}) (\d+)$/); if (!m) return null; var mo = MN.indexOf(m[1]); return new Date(Date.UTC(mo < 6 ? 2027 : 2026, mo, +m[2])); }
 function key(d) { return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0'); }
 function dayInfo(k) {
   var info = { stay: [], arr: [], dep: [] };
   state.bookings.forEach(function (b) {
-    var i = parseD(b.inD), o = parseD(b.outD), d = parseD(k.slice(5).replace(/^(\d+)-(\d+)$/, function (_, m, dd) { return MN[+m - 1] + ' ' + (+dd); }));
+    var i = parseD(b.inISO || b.inD), o = parseD(b.outISO || b.outD), d = parseD(k.slice(5).replace(/^(\d+)-(\d+)$/, function (_, m, dd) { return MN[+m - 1] + ' ' + (+dd); }));
     if (!i) return;
     var t = Date.UTC(+k.slice(0, 4), +k.slice(5, 7) - 1, +k.slice(8, 10));
     if (+i === t) info.arr.push(b);
@@ -397,7 +403,7 @@ function dayInfo(k) {
 }
 function miniCal() {
   var y = Math.floor(state.calM / 12), m = state.calM % 12, first = new Date(Date.UTC(y, m, 1)), lead = first.getUTCDay(), days = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
-  var todayK = '2026-12-16', h = '<div class="cal"><div class="cal-top"><button class="cal-nav" data-act="cal-prev" aria-label="Previous month">‹</button><b>' + MFULL[m] + ' ' + y + '</b><button class="cal-nav" data-act="cal-next" aria-label="Next month">›</button></div><div class="cal-grid">';
+  var todayK = TODAY_K, h = '<div class="cal"><div class="cal-top"><button class="cal-nav" data-act="cal-prev" aria-label="Previous month">‹</button><b>' + MFULL[m] + ' ' + y + '</b><button class="cal-nav" data-act="cal-next" aria-label="Next month">›</button></div><div class="cal-grid">';
   ['S','M','T','W','T','F','S'].forEach(function (d) { h += '<div class="cal-dow">' + d + '</div>'; });
   for (var i = 0; i < lead; i++) h += '<div></div>';
   for (var d = 1; d <= days; d++) {
@@ -425,9 +431,9 @@ function bookings() {
 }
 function money() {
   var toRe = state.expenses.filter(function (e) { return e.st !== 'Paid'; }), sumRe = toRe.reduce(function (s, e) { return s + e.a; }, 0);
-  var spent = state.expenses.reduce(function (s, e) { return s + e.a; }, 0);
-  var h = '<section><button class="btn primary" style="width:100%;padding:12px" data-act="add-exp">+ Add expense from a receipt</button></section>' + calcButton() + '<section><div class="stats"><div class="stat"><b>' + peso(14615) + '</b><span>Received</span></div><div class="stat"><b>' + peso(40014) + '</b><span>Expected</span></div><div class="stat"><b>' + peso(spent) + '</b><span>Spent</span></div></div><div class="sub" style="margin:6px 2px 0">December so far. Expected = pending payouts for Dec 16–25.</div></section>';
-  h += '<section><h2>Petty cash</h2><div class="card"><div class="row"><div class="grow"><div class="title">' + peso(2840) + ' left</div><div class="sub">of ' + peso(3500) + ' released to Dexter on Dec 9</div></div><span class="pill ok">Healthy</span></div><div class="bar"><i style="width:81%"></i></div></div></section>';
+  var spent = state.money ? state.money.spent : state.expenses.reduce(function (s, e) { return s + e.a; }, 0);
+  var h = '<section><button class="btn primary" style="width:100%;padding:12px" data-act="add-exp">+ Add expense from a receipt</button></section>' + calcButton() + '<section><div class="stats"><div class="stat"><b>' + peso(state.money ? state.money.received : 14615) + '</b><span>Received</span></div><div class="stat"><b>' + peso(state.money ? state.money.expected : 40014) + '</b><span>Expected</span></div><div class="stat"><b>' + peso(spent) + '</b><span>Spent</span></div></div><div class="sub" style="margin:6px 2px 0">' + (state.money ? 'This month so far. Expected = all payouts still pending.' : 'December so far. Expected = pending payouts for Dec 16–25.') + '</div></section>';
+  if (!state.money) h += '<section><h2>Petty cash</h2><div class="card"><div class="row"><div class="grow"><div class="title">' + peso(2840) + ' left</div><div class="sub">of ' + peso(3500) + ' released to Dexter on Dec 9</div></div><span class="pill ok">Healthy</span></div><div class="bar"><i style="width:81%"></i></div></div></section>';
   h += '<section><h2>To reimburse · ' + peso(sumRe) + '</h2><div class="stack">' + (toRe.length ? toRe.map(expenseRow).join('') : '<div class="card empty">Nothing to reimburse.</div>') + '</div></section>';
   h += '<section><h2>Recent expenses</h2><div class="stack">' + state.expenses.filter(function (e) { return e.st === 'Paid'; }).map(expenseRow).join('') + '</div></section>';
   return h + activityBlock();
@@ -463,7 +469,7 @@ function tasks() {
   return h + '<div class="sub" style="text-align:center">Ticking a task here would send the same "done" command the bot uses today.</div>' + activityBlock();
 }
 
-var SCREENS = { calc: [calcScreen, 'Fee calculator', function () { return 'Booking.com and Airbnb'; }], today: [today, 'Today', function () { return 'Wed, Dec 16'; }], urgent: [urgent, 'Urgent', function () { return urgentCount() + ' need you'; }], bookings: [bookings, 'Bookings', function () { return state.bookings.length + ' in the sheet'; }], money: [money, 'Money', function () { return 'December 2026'; }], tasks: [tasks, 'Tasks', function () { return state.tasks.filter(function (t) { return !t.done; }).length + ' open'; }] };
+var SCREENS = { calc: [calcScreen, 'Fee calculator', function () { return 'Booking.com and Airbnb'; }], today: [today, 'Today', function () { return TODAY_LONG; }], urgent: [urgent, 'Urgent', function () { return urgentCount() + ' need you'; }], bookings: [bookings, 'Bookings', function () { return state.bookings.length + ' in the sheet'; }], money: [money, 'Money', function () { return 'December 2026'; }], tasks: [tasks, 'Tasks', function () { return state.tasks.filter(function (t) { return !t.done; }).length + ' open'; }] };
 function renderTabs() {
   var badge = { urgent: urgentCount(), bookings: needsCount(), tasks: openTasks() };
   document.getElementById('tabs').innerHTML = Object.keys(SCREENS).filter(function (k) { return k !== 'calc'; }).map(function (k) {
@@ -551,7 +557,7 @@ document.addEventListener('input', function (ev) { var k = ev.target.dataset && 
 function render() {
   var s = SCREENS[state.tab];
   var isT = state.tab === 'today';
-  document.getElementById('h-title').textContent = isT ? (function(){var h=new Date().getHours();return (h<12?'Good morning':h<18?'Good afternoon':'Good evening')+', Luis!';})() : s[1];
+  document.getElementById('h-title').textContent = isT ? (function(){var h=new Date().getHours();return (h<12?'Good morning':h<18?'Good afternoon':'Good evening')+', '+(state.user.firstName||'there')+'!';})() : s[1];
   document.getElementById('h-sub').textContent = isT ? "Here's what's happening at Villa Cila today." : s[2]();
   document.getElementById('view').innerHTML = s[0]() + linksBlock(state.tab);
   renderTabs();
@@ -563,7 +569,7 @@ function render() {
 var CATS = ['Utilities', 'Salary', 'Supplies & Amenities', 'Maintenance & Repairs', 'Laundry', 'Other'];
 var METHODS = ['Cash', 'Bank Transfer', 'GCash', 'Petty Cash', 'Check'];
 var PAYERS = ['Petty cash', 'Villa account', 'Luis (personal funds)', 'Thesa (personal funds)'];
-function openForm() { state.form = { step: 'upload', f: { date: '2026-12-16', desc: '', payee: '', ref: '', amount: '', cat: '', method: 'Cash', by: 'Petty cash' }, src: {}, preview: '', err: '' }; }
+function openForm() { state.form = { step: 'upload', f: { date: TODAY_K, desc: '', payee: '', ref: '', amount: '', cat: '', method: 'Cash', by: 'Petty cash' }, src: {}, preview: '', err: '' }; }
 function openEdit(id) { var e = byId(state.expenses, id); if (!e) return; state.form = { step: 'form', editId: id, f: { date: e.iso || toIso(e.d), desc: e.t, payee: e.payee || '', ref: e.ref || '', amount: String(e.a), cat: e.c, method: e.method || 'Cash', by: e.by || (e.st === 'Paid' ? 'Petty cash' : 'Luis (personal funds)') }, src: {}, preview: '', err: '' }; }
 
 /* ---- add / edit a task or urgent item (same form style as expenses) ---- */
@@ -571,17 +577,17 @@ var TKINDS = ['Bill', 'Salary', 'Maintenance', 'Monthly', 'Other'];
 var REPEATS = ['Once', 'Weekly', 'Monthly'];
 function toneFor(iso, urgent) {
   if (urgent) return 'bad';
-  var days = Math.round((Date.parse(iso) - Date.parse('2026-12-16')) / 86400000);
+  var days = Math.round((Date.parse(iso) - Date.parse(TODAY_K)) / 86400000);
   return days < 0 ? 'bad' : days <= 7 ? 'warn' : 'ok';
 }
 function dueText(iso) {
-  var d = new Date(iso + 'T00:00:00Z'), days = Math.round((Date.parse(iso) - Date.parse('2026-12-16')) / 86400000);
+  var d = new Date(iso + 'T00:00:00Z'), days = Math.round((Date.parse(iso) - Date.parse(TODAY_K)) / 86400000);
   var lab = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d.getUTCDay()] + ', ' + fmtDate(iso);
   return days < 0 ? 'Overdue ' + (-days) + ' day' + (days === -1 ? '' : 's') + ' (due ' + fmtDate(iso) + ')' : days === 0 ? 'Due today' : 'Due ' + lab + ' (in ' + days + ' day' + (days === 1 ? '' : 's') + ')';
 }
 function openTask(urgent, id) {
   var t = id ? byId(state.tasks, id) : null;
-  state.form = { kind: 'task', step: 'form', editId: id || '', f: t ? { title: t.t, tkind: t.kind, due: t.iso || '2026-12-20', repeat: t.repeat || 'Once', note: t.note || '', urgent: t.urgent ? 'Urgent' : 'Normal' } : { title: '', tkind: urgent ? 'Other' : 'Bill', due: '2026-12-16', repeat: 'Once', note: '', urgent: urgent ? 'Urgent' : 'Normal' }, src: {}, err: '' };
+  state.form = { kind: 'task', step: 'form', editId: id || '', f: t ? { title: t.t, tkind: t.kind, due: t.iso || '2026-12-20', repeat: t.repeat || 'Once', note: t.note || '', urgent: t.urgent ? 'Urgent' : 'Normal' } : { title: '', tkind: urgent ? 'Other' : 'Bill', due: TODAY_K, repeat: 'Once', note: '', urgent: urgent ? 'Urgent' : 'Normal' }, src: {}, err: '' };
 }
 function taskFormHtml() {
   var F = state.form, h = '<div class="fsheet" data-bg><div class="panel" role="dialog" aria-label="Task">';
@@ -613,7 +619,7 @@ function saveTask() {
 }
 function fmtDate(iso) { var m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+m[2] - 1] + ' ' + (+m[3]) : iso; }
 function ptop(t) { return '<div class="ptop"><h3>' + t + '</h3><button class="xbtn" data-act="close-form" aria-label="Close">\u00D7</button></div>'; }
-function toIso(d) { var M = {Jan:1,Feb:2,Mar:3,Apr:4,May:5,Jun:6,Jul:7,Aug:8,Sep:9,Oct:10,Nov:11,Dec:12}, m = String(d).match(/^(\w{3}) (\d+)$/); return m ? '2026-' + String(M[m[1]]).padStart(2,'0') + '-' + String(m[2]).padStart(2,'0') : '2026-12-16'; }
+function toIso(d) { var M = {Jan:1,Feb:2,Mar:3,Apr:4,May:5,Jun:6,Jul:7,Aug:8,Sep:9,Oct:10,Nov:11,Dec:12}, m = String(d).match(/^(\w{3}) (\d+)$/); return m ? '2026-' + String(M[m[1]]).padStart(2,'0') + '-' + String(m[2]).padStart(2,'0') : TODAY_K; }
 function opts(list, cur, ph) { return (ph ? '<option value="">' + ph + '</option>' : '') + list.map(function (x) { return '<option' + (x === cur ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join(''); }
 function tag(k) { var v = state.form.src[k]; return v ? '<span class="src ' + v + '">' + (v === 'read' ? 'read from receipt' : 'please check') + '</span>' : ''; }
 function formHtml() {
@@ -773,7 +779,7 @@ document.addEventListener('click', function (ev) {
   else if (d.act === 'manual') { state.form.step = 'form'; }
   else if (d.act === 'close-form') { state.form = null; }
   else if (d.act === 'save-exp') { saveForm(); return; }
-  else if (d.act === 'quick') { var n = { id: 'EXP-096', d: 'Dec 16', t: 'Laundry', c: 'Laundry', a: 580, st: 'Paid' }; state.expenses.unshift(n); record('EXP-096 recorded: Laundry ₱580', function () { state.expenses.splice(state.expenses.indexOf(n), 1); render(); }); }
+  else if (d.act === 'quick') { var n = { id: 'EXP-096', d: TODAY_L, t: 'Laundry', c: 'Laundry', a: 580, st: 'Paid' }; state.expenses.unshift(n); record('EXP-096 recorded: Laundry ₱580', function () { state.expenses.splice(state.expenses.indexOf(n), 1); render(); }); }
   else if (d.act === 'shot') { toast('In Telegram this opens the chat so you can attach the screenshot'); }
   else if (d.act === 'open-bcom') { toast('In Telegram this opens the booking on Booking.com'); }
   render();
@@ -781,4 +787,30 @@ document.addEventListener('click', function (ev) {
 function route() { var h = location.hash.replace('#', ''); state.tab = SCREENS[h] ? h : 'today'; render(); window.scrollTo(0, 0); }
 window.addEventListener('hashchange', route);
 route();
+
+function setBanner() {
+  var p = document.getElementById('proto'); if (!p) return;
+  if (LIVE.mode === 'loading') p.textContent = 'Loading your data from Google Sheets…';
+  else if (LIVE.mode === 'live') p.textContent = 'Live from your Google Sheets · updated ' + LIVE.at + '. Changes made here are not saved to the sheets yet.';
+  else if (LIVE.mode === 'error') p.textContent = 'Could not load your data (' + LIVE.reason + '). Showing sample data.';
+  else p.textContent = 'Sample data: open this from the Villa Cila bot in Telegram to see your real data.';
+}
+function loadLive() {
+  var tg = window.Telegram && window.Telegram.WebApp, init = tg && tg.initData;
+  if (!init) { LIVE.mode = 'sample'; setBanner(); return; }
+  LIVE.mode = 'loading'; setBanner();
+  /* form-encoded body: a "simple" request, so the browser sends it straight away with no CORS pre-check */
+  fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'initData=' + encodeURIComponent(init) })
+    .then(function (r) { return r.json().catch(function () { return { ok: false, reason: 'HTTP ' + r.status }; }); })
+    .then(function (d) {
+      if (!d || !d.ok) { LIVE.mode = 'error'; LIVE.reason = (d && d.reason) || 'no answer'; setBanner(); return; }
+      state.bookings = d.bookings || []; state.expenses = d.expenses || []; state.tasks = d.tasks || [];
+      state.money = d.money || null; if (d.user && d.user.firstName) state.user.firstName = d.user.firstName;
+      var av = document.getElementById('av'); if (av && state.user.firstName) av.textContent = state.user.firstName.slice(0, 2).toUpperCase();
+      var t = new Date(); LIVE.mode = 'live'; LIVE.at = (t.getHours() % 12 || 12) + ':' + String(t.getMinutes()).padStart(2, '0') + (t.getHours() < 12 ? ' AM' : ' PM');
+      setBanner(); render();
+    })
+    .catch(function (e) { LIVE.mode = 'error'; LIVE.reason = 'cannot reach n8n'; setBanner(); });
+}
+loadLive();
 </script>
