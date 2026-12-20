@@ -47,6 +47,7 @@ h2 { font-family: var(--font-head); font-size: 15px; letter-spacing: 0.01em; col
 .btn.quiet { color: var(--ink); border-color: var(--line); background: transparent; }
 .btn:focus-visible, .tab:focus-visible, .seg button:focus-visible, .check:focus-visible, .toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.stats.inc .stat { padding: 8px 10px; } .stats.inc .stat b { font-size: 17px; }
 .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .stat { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; min-width: 0; }
 .stat b { display: block; font-family: var(--font-head); font-size: 22px; font-variant-numeric: tabular-nums; }
@@ -285,6 +286,61 @@ var state = {
 };
 
 function setBanner(t) { var b = document.querySelector('.proto'); if (b) b.textContent = t; }
+/* Expected = payouts still pending that land in the current month (Airbnb: day after check-in, Booking.com: day after check-out) */
+var MON3 = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+function addDay(iso) { var d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); }
+function creditISO(b) {
+  var m = String(b.credit || '').match(/^([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2})(?:,?\s*(\d{4}))?/);
+  if (m) {
+    var mo = MON3.indexOf(m[1].charAt(0).toUpperCase() + m[1].slice(1, 3).toLowerCase());
+    if (mo >= 0) {
+      var base = b.inI || TODAY, y = m[3] ? +m[3] : +base.slice(0, 4);
+      if (!m[3] && mo + 1 < +base.slice(5, 7)) y++;
+      return y + '-' + String(mo + 1).padStart(2, '0') + '-' + String(+m[2]).padStart(2, '0');
+    }
+  }
+  if (/^\d{4}-\d{2}-\d{2}/.test(String(b.credit || ''))) return String(b.credit).slice(0, 10);
+  if (/airbnb/i.test(b.ch) && b.inI) return addDay(b.inI);
+  if (/booking/i.test(b.ch) && b.outI) return addDay(b.outI);
+  return '';
+}
+function monthExpected() {
+  var ym = TODAY.slice(0, 7);
+  return state.bookings.reduce(function (n, b) {
+    if (b.status !== 'Pending' || !b.net) return n;
+    var c = creditISO(b);
+    return c && c.slice(0, 7) === ym ? n + b.net : n;
+  }, 0);
+}
+var INC_M = (+TODAY.slice(0, 4)) * 12 + (+TODAY.slice(5, 7)) - 1;
+function incomeFor(ym) {
+  var rows = [];
+  state.bookings.forEach(function (b) {
+    if (b.status === 'Cancelled' || !b.net) return;
+    var c = creditISO(b);
+    if (c && c.slice(0, 7) === ym) rows.push({ b: b, c: c, paid: b.status === 'Paid' });
+  });
+  rows.sort(function (x, y) { return x.c < y.c ? -1 : x.c > y.c ? 1 : 0; });
+  var rec = 0, exp = 0;
+  rows.forEach(function (r) { if (r.paid) rec += r.b.net; else exp += r.b.net; });
+  return { rows: rows, received: rec, expected: exp };
+}
+function monthlyIncome() {
+  var y = Math.floor(INC_M / 12), m = INC_M % 12, ym = y + '-' + String(m + 1).padStart(2, '0');
+  var inc = incomeFor(ym), cur = ym === TODAY.slice(0, 7);
+  var MF = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  var h = '<section><h2>Monthly income</h2><div class="card">' +
+    '<div class="cal-top"><button class="cal-nav" data-act="inc-prev" aria-label="Previous month">\u2039</button><b>' + MF[m] + ' ' + y + (cur ? ' \u00b7 this month' : '') + '</b><button class="cal-nav" data-act="inc-next" aria-label="Next month">\u203a</button></div>' +
+    '<div class="stats inc" style="margin-top:8px"><div class="stat"><b>' + peso(inc.received) + '</b><span>Received</span></div><div class="stat"><b>' + peso(inc.expected) + '</b><span>Expected</span></div><div class="stat"><b>' + peso(inc.received + inc.expected) + '</b><span>Total</span></div></div>' +
+    '<div class="sub" style="margin:8px 2px 4px">By payout date: Airbnb the day after check-in, Booking.com the day after check-out. ' + inc.rows.length + ' payout' + (inc.rows.length === 1 ? '' : 's') + '.</div>';
+  if (!inc.rows.length) h += '<div class="sub" style="padding:8px 2px">No payouts this month.</div>';
+  inc.rows.forEach(function (r) {
+    var cd = MON3[+r.c.slice(5, 7) - 1] + ' ' + (+r.c.slice(8, 10));
+    h += '<div class="row" style="padding:10px 0;border-top:1px solid var(--line)"><div class="grow"><div class="title" style="font-weight:600">' + esc(r.b.guest) + '</div><div class="sub">' + esc(r.b.ch) + ' \u00b7 ' + esc(r.b.id) + ' \u00b7 pays ' + cd + '</div></div><div style="text-align:right"><div class="num">' + peso(r.b.net) + '</div><span class="pill ' + (r.paid ? 'ok' : 'mute') + '" style="margin-top:4px">' + (r.paid ? 'Received' : 'Expected') + '</span></div></div>';
+  });
+  return h + '</div></section>';
+}
+function monthName() { return ['January','February','March','April','May','June','July','August','September','October','November','December'][+TODAY.slice(5, 7) - 1]; }
 function loadLive(silent) {
   if (!silent) {
     state.bookings = []; state.expenses = []; state.tasks = []; state.loading = true; TOT = { received: 0, expected: 0, petty: null };
@@ -299,7 +355,7 @@ function loadLive(silent) {
       state.loadErr = '';
       state.bookings = j.bookings; state.expenses = j.expenses.map(function (e) { e.ask = false; return e; });
       state.tasks = j.tasks.map(function (t) { t.tone = toneFor(t.iso, t.urgent); t.due = dueText(t.iso); t.done = false; return t; });
-      TOT = { received: j.totals.received, expected: j.totals.expected, petty: null };
+      TOT = { received: j.totals.received, expected: monthExpected(), petty: null };
       setBanner('Live data from your sheets. Booking screenshots can be sent from here. Other changes are view-only for now.');
       render();
     })
@@ -315,24 +371,42 @@ function sendOne(file) {
   }).then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The server sent something unexpected (' + r.status + ').' }; }); })
     .catch(function () { return { ok: false, error: 'Could not send it. Check your internet.' }; });
 }
+/* The free Groq plan reads about 2 screenshots a minute, so several are sent one at a time with a pause,
+   and one that fails to read is tried once more after the pause. */
+var SHOT_GAP = 25;
+function waitSecs(secs, label) {
+  return new Promise(function (res) {
+    var left = secs;
+    (function tick() {
+      setBanner(label + ' (next in ' + left + 's)');
+      if (left-- <= 0) return res();
+      setTimeout(tick, 1000);
+    })();
+  });
+}
 function sendShots(files) {
   if (!files || !files.length || shotBusy) return;
-  var list = Array.prototype.slice.call(files), tapped = shotFor, done = 0, good = 0, msgs = [];
+  var list = Array.prototype.slice.call(files), tapped = shotFor, done = 0, good = 0, msgs = [], retried = false;
   shotBusy = true;
+  function finish() {
+    shotBusy = false;
+    setBanner('Live data from your sheets. Booking screenshots can be sent from here. Other changes are view-only for now.');
+    var head = list.length === 1 ? '' : good + ' of ' + list.length + ' done. ';
+    toast(head + msgs.join(' \u2022 '));
+    var t = document.getElementById('toast'); clearTimeout(toast.h); toast.h = setTimeout(function () { t.hidden = true; }, 15000);
+    return loadLive(true);
+  }
   function step() {
-    if (done >= list.length) {
-      shotBusy = false;
-      setBanner('Live data from your sheets. Booking screenshots can be sent from here. Other changes are view-only for now.');
-      var head = list.length === 1 ? '' : good + ' of ' + list.length + ' done. ';
-      toast(head + msgs.join(' \u2022 '));
-      return loadLive(true);
-    }
+    if (done >= list.length) return finish();
     var n = done + 1, label = list.length > 1 ? 'Reading screenshot ' + n + ' of ' + list.length + '\u2026' : 'Reading the screenshot\u2026 this can take up to a minute.';
-    setBanner(label); toast(label);
+    setBanner(label);
     shotFor = list.length > 1 ? '' : tapped;   // with several, match each one by its own reservation number
     return sendOne(list[done]).then(function (j) {
-      done++; if (j && j.ok) good++;
+      var unread = j && !j.ok && /could not read/i.test(j.error || '');
+      if (unread && !retried) { retried = true; return waitSecs(SHOT_GAP, 'The reader is busy. Trying screenshot ' + n + ' again').then(step); }
+      retried = false; done++; if (j && j.ok) good++;
       msgs.push((list.length > 1 ? n + ': ' : '') + ((j && (j.ok ? j.message : j.error)) || 'Could not read it.'));
+      if (done < list.length) return waitSecs(SHOT_GAP, (done) + ' of ' + list.length + ' read').then(step);
       return step();
     });
   }
@@ -490,7 +564,8 @@ function bookings() {
 function money() {
   var toRe = state.expenses.filter(function (e) { return e.st !== 'Paid'; }), sumRe = toRe.reduce(function (s, e) { return s + e.a; }, 0);
   var spent = state.expenses.reduce(function (s, e) { return s + e.a; }, 0);
-  var h = '<section><button class="btn primary" style="width:100%;padding:12px" data-act="add-exp">+ Add expense from a receipt</button></section>' + calcButton() + '<section><div class="stats"><div class="stat"><b>' + peso(TOT.received) + '</b><span>Received</span></div><div class="stat"><b>' + peso(TOT.expected) + '</b><span>Expected</span></div><div class="stat"><b>' + peso(spent) + '</b><span>Spent</span></div></div><div class="sub" style="margin:6px 2px 0">December so far. Expected = pending payouts for Dec 16–25.</div></section>';
+  var h = '<section><button class="btn primary" style="width:100%;padding:12px" data-act="add-exp">+ Add expense from a receipt</button></section>' + calcButton() + '<section><div class="stats"><div class="stat"><b>' + peso(TOT.received) + '</b><span>Received</span></div><div class="stat"><b>' + peso(TOT.expected) + '</b><span>Expected</span></div><div class="stat"><b>' + peso(spent) + '</b><span>Spent</span></div></div><div class="sub" style="margin:6px 2px 0">' + (LIVE ? monthName() + ' so far. Expected = payouts still due this month.' : 'December so far. Expected = pending payouts for Dec 16–25.') + '</div></section>';
+  h += monthlyIncome();
   if (TOT.petty) {
   h += '<section><h2>Petty cash</h2><div class="card"><div class="row"><div class="grow"><div class="title">' + peso(TOT.petty.left) + ' left</div><div class="sub">of ' + peso(TOT.petty.of) + ' ' + TOT.petty.note + '</div></div><span class="pill ok">Healthy</span></div><div class="bar"><i style="width:81%"></i></div></div></section>';
   }
@@ -804,7 +879,7 @@ document.addEventListener('click', function (ev) {
   var el = ev.target.closest('[data-cp],[data-cm],[data-sample],[data-calday],[data-tab],[data-open],[data-filter],[data-task],[data-act],[data-undo]');
   if (!el) return;
   var d = el.dataset;
-  if (LIVE) { var okAct = { 'reset-api': 1, 'save-api': 1, 'cal-prev': 1, 'cal-next': 1, 'open-calc': 1, 'calc-back': 1, 'open-bcom': 1, 'close-form': 1, 'shot': 1 }; if ((d.act && !okAct[d.act]) || d.task !== undefined || d.undo !== undefined) { toast('This screen is view-only for now. Saving to your sheet comes in the next step.'); return; } }
+  if (LIVE) { var okAct = { 'reset-api': 1, 'save-api': 1, 'cal-prev': 1, 'cal-next': 1, 'inc-prev': 1, 'inc-next': 1, 'open-calc': 1, 'calc-back': 1, 'open-bcom': 1, 'close-form': 1, 'shot': 1 }; if ((d.act && !okAct[d.act]) || d.task !== undefined || d.undo !== undefined) { toast('This screen is view-only for now. Saving to your sheet comes in the next step.'); return; } }
   if (d.cp) { state.calc.plat = d.cp; render(); return; }
   if (d.cm) { state.calc.mode = d.cm; render(); return; }
   if (d.sample) { state.calc = Object.assign({}, CALC0, d.sample === '1' ? { plat: 'airbnb', mode: 'fwd', rate: '5067', nights: '6', cleaning: '0' } : { plat: 'booking', mode: 'fwd', rate: '6236.40', nights: '5', cleaning: '0' }); render(); return; }
@@ -837,6 +912,8 @@ document.addEventListener('click', function (ev) {
   }
   else if (d.act === 'calc-back') { location.hash = state.calcFrom || 'bookings'; return; }
   else if (d.act === 'open-calc') { state.calcFrom = state.tab; location.hash = 'calc'; return; }
+  else if (d.act === 'inc-prev') { INC_M--; }
+  else if (d.act === 'inc-next') { INC_M++; }
   else if (d.act === 'cal-prev') { state.calM--; }
   else if (d.act === 'cal-next') { state.calM++; }
   else if (d.act === 'edit-exp') { openEdit(d.id); }
