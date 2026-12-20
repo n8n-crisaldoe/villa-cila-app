@@ -229,7 +229,7 @@ nav { background: #fff; }
 </div></div>
 <nav aria-label="Sections"><div class="inner" role="tablist" id="tabs"></div></nav>
 <div id="formroot"></div>
-<input type="file" id="shotfile" accept="image/*" hidden>
+<input type="file" id="shotfile" accept="image/*" multiple hidden>
 <div class="toast" id="toast" hidden></div>
 
 <script>
@@ -306,23 +306,39 @@ function loadLive(silent) {
     .catch(function () { state.loading = false; if (silent) return; state.loadErr = 'Could not reach the server. Check your internet and open the app again.'; setBanner('Could not load your data.'); render(); });
 }
 /* ---- send a booking screenshot: the server reads it, finds the booking by its reservation number and fills in the details ---- */
-var shotFor = '';
-function sendShot(file) {
-  if (!file) return;
-  setBanner('Reading the screenshot\u2026 this can take up to a minute.'); toast('Reading the screenshot\u2026');
-  shrink(file).then(function (blob) {
+var shotFor = '', shotBusy = false;
+function sendOne(file) {
+  return shrink(file).then(function (blob) {
     var fd = new FormData();
     fd.append('i', TGAPP.initData); fd.append('id', shotFor || ''); fd.append('shot', blob, 'screenshot.jpg');
     return fetch(SHOT_URL, { method: 'POST', body: fd });
   }).then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The server sent something unexpected (' + r.status + ').' }; }); })
-    .then(function (j) {
-      toast(j && j.ok ? j.message : ((j && j.error) || 'Could not read the screenshot.'));
-      if (j && j.ok) { return loadLive(true); }
-      setBanner('Live data from your sheets. Booking screenshots can be sent from here. Other changes are view-only for now.');
-    })
-    .catch(function () { toast('Could not send the screenshot. Check your internet and try again.'); setBanner('Live data from your sheets.'); });
+    .catch(function () { return { ok: false, error: 'Could not send it. Check your internet.' }; });
 }
-document.addEventListener('change', function (ev) { if (ev.target && ev.target.id === 'shotfile') { var f = ev.target.files && ev.target.files[0]; ev.target.value = ''; sendShot(f); } });
+function sendShots(files) {
+  if (!files || !files.length || shotBusy) return;
+  var list = Array.prototype.slice.call(files), tapped = shotFor, done = 0, good = 0, msgs = [];
+  shotBusy = true;
+  function step() {
+    if (done >= list.length) {
+      shotBusy = false;
+      setBanner('Live data from your sheets. Booking screenshots can be sent from here. Other changes are view-only for now.');
+      var head = list.length === 1 ? '' : good + ' of ' + list.length + ' done. ';
+      toast(head + msgs.join(' \u2022 '));
+      return loadLive(true);
+    }
+    var n = done + 1, label = list.length > 1 ? 'Reading screenshot ' + n + ' of ' + list.length + '\u2026' : 'Reading the screenshot\u2026 this can take up to a minute.';
+    setBanner(label); toast(label);
+    shotFor = list.length > 1 ? '' : tapped;   // with several, match each one by its own reservation number
+    return sendOne(list[done]).then(function (j) {
+      done++; if (j && j.ok) good++;
+      msgs.push((list.length > 1 ? n + ': ' : '') + ((j && (j.ok ? j.message : j.error)) || 'Could not read it.'));
+      return step();
+    });
+  }
+  step();
+}
+document.addEventListener('change', function (ev) { if (ev.target && ev.target.id === 'shotfile') { var fs = ev.target.files; var arr = fs ? Array.prototype.slice.call(fs) : []; ev.target.value = ''; sendShots(arr); } });
 function toast(msg, undoIdx) {
   var t = document.getElementById('toast');
   t.innerHTML = '<span>' + esc(msg) + '</span>' + (undoIdx === undefined ? '' : '<button data-undo="' + undoIdx + '">Undo</button>');
@@ -462,7 +478,7 @@ function miniCal() {
   }).join('') : '<div class="card empty">No bookings on this day. The villa is free.</div>') + '</div></section>';
   return h;
 }
-function shotButton() { return '<section><button class="btn primary" style="width:100%;padding:12px" data-act="shot">Send screenshot: add or update a booking</button><div class="sub" style="margin:6px 2px 0">New or changed Booking.com or Airbnb booking. It is matched by its reservation number.</div></section>'; }
+function shotButton() { return '<section><button class="btn primary" style="width:100%;padding:12px" data-act="shot">Send screenshots: add or update bookings</button><div class="sub" style="margin:6px 2px 0">You can pick several at once. Each one is matched by its reservation number.</div></section>'; }
 function calcButton() { return '<section><button class="btn" style="width:100%;padding:12px" data-act="open-calc">Fee calculator: what Booking.com and Airbnb keep</button></section>'; }
 function bookings() {
   var f = state.filter, list = state.bookings.filter(function (b) { return f === 'upcoming' ? !b.past : f === 'needs' ? b.needs : true; });
