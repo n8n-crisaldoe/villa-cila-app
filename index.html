@@ -303,7 +303,7 @@ function loadLive(silent) {
       setBanner('Live data from your sheets. Booking screenshots can be sent from here. Other changes are view-only for now.');
       render();
     })
-    .catch(function () { state.loading = false; if (silent) return; state.loadErr = 'Could not reach the server. Check your internet and open the app again.'; setBanner('Could not load your data.'); render(); });
+    .catch(function () { state.loading = false; if (silent) return; state.loadErr = 'Could not reach the server. Most often the address below is wrong or workflow 06 is not published. In n8n, open workflow 06, tap the first node (Mini App Opens) and copy its Production URL into the box.'; setBanner('Could not load your data.'); render(); });
 }
 /* ---- send a booking screenshot: the server reads it, finds the booking by its reservation number and fills in the details ---- */
 var shotFor = '', shotBusy = false;
