@@ -260,7 +260,7 @@ var TODAY = LIVE ? manilaISO() : '2026-12-16';
 var TOT = { received: 14615, expected: 40014, petty: { left: 2840, of: 3500, note: 'released to Dexter on Dec 9' } };
 /* ---- sample data (drawn from the real sheets; the live app reads them through n8n) ---- */
 var state = {
-  tab: 'today', filter: 'upcoming', open: {}, activity: [], form: null, nextExp: 96, nextTask: 20, calM: +TODAY.slice(0, 4) * 12 + (+TODAY.slice(5, 7) - 1), calSel: TODAY, loading: false, loadErr: '',
+  tab: 'today', filter: 'upcoming', open: {}, activity: [], form: null, nextExp: 96, nextTask: 20, calM: +TODAY.slice(0, 4) * 12 + (+TODAY.slice(5, 7) - 1), calSel: null, loading: false, loadErr: '',
   bookings: [
     { id: 'BK-0023', ch: 'Airbnb', guest: 'Justin Victoria', type: 'Villa', inD: 'Dec 16', outD: 'Dec 22', nights: 6, guests: '2 guests', gross: 29490, net: 29490, status: 'Pending', credit: 'Dec 17', when: 'Arrives today' },
     { id: 'BK-0034', ch: 'Booking.com', guest: 'Booking.com guest 6216634999', type: '', inD: 'Dec 17', outD: '', nights: 0, guests: '', gross: 0, net: 0, status: 'Pending', credit: '', when: 'Tomorrow', needs: true },
@@ -499,8 +499,8 @@ function today() {
   var ask = state.expenses.filter(function (e) { return e.ask; });
   if (ask.length) h += '<section><h2 class="hot">Waiting for your answer</h2><div class="stack">' + ask.map(expenseRow).join('') + '</div></section>';
   h += '<section><div class="sech"><h2>Booking calendar</h2></div>' + miniCal() + '</section>';
-  var recent = live.filter(function (b) { return !b.past; }).slice(0, 4);
-  h += '<section><div class="card"><div class="sech"><h2>Recent bookings</h2><a class="more" href="#bookings">View all →</a></div>' + recent.map(function (b) {
+  var recent = live.filter(function (b) { return b.status !== 'Cancelled' && bkIn(b) > TODAY; }).slice().sort(byDate).slice(0, 4);
+  h += '<section><div class="card"><div class="sech"><h2>Upcoming bookings</h2><a class="more" href="#bookings">View all →</a></div>' + recent.map(function (b) {
     var tone = b.needs ? 't-amber' : b.ch === 'Airbnb' ? 't-rose' : 't-blue', pill = b.needs ? '<span class="pill warn">Needs details</span>' : b.status === 'Paid' ? '<span class="pill ok">Paid</span>' : '<span class="pill mute">Pending</span>';
     return '<a class="brow" href="#bookings"><span class="ini ' + tone + '">' + ini(b.guest) + '</span><span class="grow"><span class="title" style="display:block">' + esc(b.guest) + '</span><span class="sub" style="display:block">' + b.inD + (b.outD ? ' – ' + b.outD : '') + (b.guests ? ' · ' + b.guests : '') + '</span></span>' + pill + '</a>';
   }).join('') + '</div></section>';
@@ -543,10 +543,11 @@ function miniCal() {
     h += '<button class="cal-day ' + cls + (k === todayK ? ' today' : '') + (k === state.calSel ? ' sel' : '') + '" data-calday="' + k + '" aria-label="' + MN[m] + ' ' + d + (busy ? ', booked' : '') + '"><span>' + d + '</span><span class="cal-dot">' + dots + '</span></button>';
   }
   h += '</div><div class="cal-leg"><span><i class="blk" style="background:#e0475a"></i>Airbnb</span><span><i class="blk" style="background:#2f6bf0"></i>Booking.com</span><span><i class="blk" style="background:var(--warn)"></i>Needs details</span></div></div>';
-  var sk = state.calSel, inf = dayInfo(sk), mm = +sk.slice(5, 7) - 1, label = MN[mm] + ' ' + (+sk.slice(8, 10));
+  var sk = state.calSel; if (!sk) return h + '<div class="sub" style="margin:8px 2px 0">Tap a day to see who arrives, leaves or stays. Tap it again to close.</div>';
+  var inf = dayInfo(sk), mm = +sk.slice(5, 7) - 1, label = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][new Date(sk + 'T00:00:00Z').getUTCDay()] + ', ' + MN[mm] + ' ' + (+sk.slice(8, 10)) + ', ' + sk.slice(0, 4);
   var rows = [];
-  inf.arr.forEach(function (b) { rows.push(['Arrives', b]); }); inf.dep.forEach(function (b) { rows.push(['Leaves', b]); }); inf.stay.forEach(function (b) { rows.push(['Staying', b]); });
-  h += '<section style="margin-top:14px"><h2>' + label + (sk === todayK ? ' · today' : '') + '</h2><div class="stack">' + (rows.length ? rows.map(function (r) {
+  inf.arr.forEach(function (b) { rows.push(['Arrives', b]); }); inf.dep.forEach(function (b) { rows.push(['Leaves', b]); }); inf.stay.forEach(function (b) { rows.push(['Staying that night', b]); });
+  h += '<section style="margin-top:14px"><h2>' + label + (sk === todayK ? ' · today' : '') + ' <span class="sub" style="font-weight:400">(tap the day again to close)</span></h2><div class="stack">' + (rows.length ? rows.map(function (r) {
     var b = r[1], p = r[0] === 'Arrives' ? 'ok' : r[0] === 'Leaves' ? 'warn' : 'mute';
     return '<div class="card"><div class="row"><div class="grow"><div class="title">' + esc(b.guest) + '</div><div class="sub"><span class="chan ' + (b.ch === 'Airbnb' ? 'ab' : 'bc') + '">' + b.ch.toUpperCase() + '</span> ' + (b.type || 'Room not set') + ' · ' + b.inD + (b.outD ? ' → ' + b.outD : '') + '</div></div><span class="pill ' + p + '">' + r[0] + '</span></div></div>';
   }).join('') : '<div class="card empty">No bookings on this day. The villa is free.</div>') + '</div></section>';
@@ -554,10 +555,28 @@ function miniCal() {
 }
 function shotButton() { return '<section><button class="btn primary" style="width:100%;padding:12px" data-act="shot">Send screenshots: add or update bookings</button><div class="sub" style="margin:6px 2px 0">You can pick several at once. Each one is matched by its reservation number.</div></section>'; }
 function calcButton() { return '<section><button class="btn" style="width:100%;padding:12px" data-act="open-calc">Fee calculator: what Booking.com and Airbnb keep</button></section>'; }
+function bkIn(b) { return b.inI || ''; }
+function bkOut(b) { return b.outI || ''; }
+function stayingNow(b) { return b.status !== 'Cancelled' && bkIn(b) && bkIn(b) <= TODAY && (bkOut(b) ? bkOut(b) >= TODAY : bkIn(b) === TODAY); }
+function byDate(a, b) { return bkIn(a) < bkIn(b) ? -1 : bkIn(a) > bkIn(b) ? 1 : 0; }
+function daysTo(iso) { return Math.round((Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) - Date.UTC(+TODAY.slice(0, 4), +TODAY.slice(5, 7) - 1, +TODAY.slice(8, 10))) / 864e5); }
+function stayingBox() {
+  var now = state.bookings.filter(stayingNow).sort(byDate);
+  var h = '<section><h2>Staying now</h2><div class="stack">';
+  if (!now.length) return h + '<div class="card empty">Nobody is staying today. The villa is free.</div></div></section>';
+  now.forEach(function (b) {
+    var out = bkOut(b), n = out ? daysTo(out) : null;
+    var pill = out === TODAY ? '<span class="pill warn">Leaves today</span>' : bkIn(b) === TODAY ? '<span class="pill ok">Arrived today</span>' : '<span class="pill mute">Staying</span>';
+    var left = out === TODAY ? 'Checks out today' : n !== null ? 'Checks out ' + b.outD + ' (' + n + ' night' + (n === 1 ? '' : 's') + ' left)' : 'Check-out not known yet';
+    h += '<div class="card"><div class="row"><div class="grow"><div class="title">' + esc(b.guest) + '</div><div class="sub"><span class="chan ' + (b.ch === 'Airbnb' ? 'ab' : 'bc') + '">' + b.ch.toUpperCase() + '</span> ' + esc(b.type || 'Room not set') + ' \u00b7 ' + b.inD + (b.outD ? ' \u2192 ' + b.outD : '') + (b.guests ? ' \u00b7 ' + esc(b.guests) : '') + '</div><div class="sub" style="margin-top:4px">' + left + '</div></div>' + pill + '</div></div>';
+  });
+  return h + '</div></section>';
+}
 function bookings() {
-  var f = state.filter, list = state.bookings.filter(function (b) { return f === 'upcoming' ? !b.past : f === 'needs' ? b.needs : true; });
+  var f = state.filter, list = state.bookings.filter(function (b) { return f === 'upcoming' ? (b.status !== 'Cancelled' && bkIn(b) > TODAY) : f === 'needs' ? b.needs : true; }).slice().sort(byDate);
+  if (f === 'all') list.reverse();
   var h = '<div class="seg" role="group" aria-label="Filter">' + [['upcoming', 'Upcoming'], ['needs', 'Needs details'], ['all', 'All']].map(function (x) { return '<button data-filter="' + x[0] + '" aria-pressed="' + (f === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div>';
-  h = calcButton() + shotButton() + miniCal() + '<h2 style="margin-top:18px">All bookings</h2>' + h;
+  h = calcButton() + shotButton() + stayingBox() + miniCal() + '<h2 style="margin-top:18px">All bookings</h2>' + h;
   h += '<div class="stack">' + (list.length ? list.map(function (b) { return bookingCard(b); }).join('') : '<div class="card empty">No bookings in this view.</div>') + '</div>';
   return h;
 }
@@ -883,7 +902,7 @@ document.addEventListener('click', function (ev) {
   if (d.cp) { state.calc.plat = d.cp; render(); return; }
   if (d.cm) { state.calc.mode = d.cm; render(); return; }
   if (d.sample) { state.calc = Object.assign({}, CALC0, d.sample === '1' ? { plat: 'airbnb', mode: 'fwd', rate: '5067', nights: '6', cleaning: '0' } : { plat: 'booking', mode: 'fwd', rate: '6236.40', nights: '5', cleaning: '0' }); render(); return; }
-  if (d.calday) { state.calSel = d.calday; render(); return; }
+  if (d.calday) { state.calSel = state.calSel === d.calday ? null : d.calday; render(); return; }
   if (d.tab) { location.hash = d.tab; return; }
   if (d.undo !== undefined) { undoAt(Number(d.undo)); }
   else if (d.open) { state.open[d.open] = !state.open[d.open]; }
@@ -914,8 +933,11 @@ document.addEventListener('click', function (ev) {
   else if (d.act === 'open-calc') { state.calcFrom = state.tab; location.hash = 'calc'; return; }
   else if (d.act === 'inc-prev') { INC_M--; }
   else if (d.act === 'inc-next') { INC_M++; }
-  else if (d.act === 'cal-prev') { state.calM--; }
-  else if (d.act === 'cal-next') { state.calM++; }
+  else if (d.act === 'cal-prev' || d.act === 'cal-next') {
+    state.calM += d.act === 'cal-next' ? 1 : -1;
+    /* the day list follows the month shown: today in this month, otherwise the 1st */
+    state.calSel = null;
+  }
   else if (d.act === 'edit-exp') { openEdit(d.id); }
   else if (d.act === 'del-exp') { var gone = byId(state.expenses, state.form.editId), at = state.expenses.indexOf(gone); state.expenses.splice(at, 1); state.form = null; render(); record(gone.id + ' deleted', function () { state.expenses.splice(at, 0, gone); render(); }); return; }
   else if (d.act === 'manual') { state.form.step = 'form'; }
