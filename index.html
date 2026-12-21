@@ -325,18 +325,35 @@ function incomeFor(ym) {
   rows.forEach(function (r) { if (r.paid) rec += r.b.net; else exp += r.b.net; });
   return { rows: rows, received: rec, expected: exp };
 }
+function expISO(e) {
+  if (e.iso) return e.iso;
+  var m = String(e.d || '').match(/^([A-Za-z]{3})[a-z]*\s+(\d{1,2})(?:,?\s*(\d{4}))?/); if (!m) return '';
+  var mo = MON3.indexOf(m[1]); if (mo < 0) return '';
+  return (m[3] || TODAY.slice(0, 4)) + '-' + String(mo + 1).padStart(2, '0') + '-' + String(+m[2]).padStart(2, '0');
+}
+function spentFor(ym) {
+  var cats = {}, total = 0, n = 0;
+  state.expenses.forEach(function (e) { if (expISO(e).slice(0, 7) !== ym) return; total += e.a || 0; n++; cats[e.c || 'Other'] = (cats[e.c || 'Other'] || 0) + (e.a || 0); });
+  return { total: total, count: n, cats: Object.keys(cats).map(function (k) { return [k, cats[k]]; }).sort(function (a, b) { return b[1] - a[1]; }) };
+}
 function monthlyIncome() {
   var y = Math.floor(INC_M / 12), m = INC_M % 12, ym = y + '-' + String(m + 1).padStart(2, '0');
-  var inc = incomeFor(ym), cur = ym === TODAY.slice(0, 7);
+  var inc = incomeFor(ym), sp = spentFor(ym), cur = ym === TODAY.slice(0, 7), net = inc.received + inc.expected - sp.total;
   var MF = ['January','February','March','April','May','June','July','August','September','October','November','December'];
-  var h = '<section><h2>Monthly income</h2><div class="card">' +
+  var h = '<section><h2>Monthly summary</h2><div class="card">' +
     '<div class="cal-top"><button class="cal-nav" data-act="inc-prev" aria-label="Previous month">\u2039</button><b>' + MF[m] + ' ' + y + (cur ? ' \u00b7 this month' : '') + '</b><button class="cal-nav" data-act="inc-next" aria-label="Next month">\u203a</button></div>' +
     '<div class="stats inc" style="margin-top:8px"><div class="stat"><b>' + peso(inc.received) + '</b><span>Received</span></div><div class="stat"><b>' + peso(inc.expected) + '</b><span>Expected</span></div><div class="stat"><b>' + peso(inc.received + inc.expected) + '</b><span>Total</span></div></div>' +
-    '<div class="sub" style="margin:8px 2px 4px">By payout date: Airbnb the day after check-in, Booking.com the day after check-out. ' + inc.rows.length + ' payout' + (inc.rows.length === 1 ? '' : 's') + '.</div>';
+    '<div class="stats inc" style="margin-top:8px"><div class="stat"><b>' + peso(sp.total) + '</b><span>Spent</span></div><div class="stat"><b style="color:' + (net < 0 ? 'var(--bad, #b3261e)' : 'inherit') + '">' + (net < 0 ? '−' : '') + peso(Math.abs(net)) + '</b><span>Left after spending</span></div><div class="stat"><b>' + sp.count + '</b><span>Expenses</span></div></div>' +
+    '<div class="sub" style="margin:10px 2px 4px;font-weight:600">Payouts (' + inc.rows.length + ')</div><div class="sub" style="margin:0 2px 4px">By payout date: Airbnb the day after check-in, Booking.com the day after check-out.</div>';
   if (!inc.rows.length) h += '<div class="sub" style="padding:8px 2px">No payouts this month.</div>';
   inc.rows.forEach(function (r) {
     var cd = MON3[+r.c.slice(5, 7) - 1] + ' ' + (+r.c.slice(8, 10));
     h += '<div class="row" style="padding:10px 0;border-top:1px solid var(--line)"><div class="grow"><div class="title" style="font-weight:600">' + esc(r.b.guest) + '</div><div class="sub">' + esc(r.b.ch) + ' \u00b7 ' + esc(r.b.id) + ' \u00b7 pays ' + cd + '</div></div><div style="text-align:right"><div class="num">' + peso(r.b.net) + '</div><span class="pill ' + (r.paid ? 'ok' : 'mute') + '" style="margin-top:4px">' + (r.paid ? 'Received' : 'Expected') + '</span></div></div>';
+  });
+  h += '<div class="sub" style="margin:14px 2px 4px;font-weight:600">Spent by category</div>';
+  if (!sp.cats.length) h += '<div class="sub" style="padding:8px 2px">No expenses this month.</div>';
+  sp.cats.forEach(function (c) {
+    h += '<div class="row" style="padding:8px 0;border-top:1px solid var(--line)"><div class="grow">' + esc(c[0]) + '</div><div class="num">' + peso(c[1]) + '</div></div>';
   });
   return h + '</div></section>';
 }
@@ -582,14 +599,14 @@ function bookings() {
 }
 function money() {
   var toRe = state.expenses.filter(function (e) { return e.st !== 'Paid'; }), sumRe = toRe.reduce(function (s, e) { return s + e.a; }, 0);
-  var spent = state.expenses.reduce(function (s, e) { return s + e.a; }, 0);
-  var h = '<section><button class="btn primary" style="width:100%;padding:12px" data-act="add-exp">+ Add expense from a receipt</button></section>' + calcButton() + '<section><div class="stats"><div class="stat"><b>' + peso(TOT.received) + '</b><span>Received</span></div><div class="stat"><b>' + peso(TOT.expected) + '</b><span>Expected</span></div><div class="stat"><b>' + peso(spent) + '</b><span>Spent</span></div></div><div class="sub" style="margin:6px 2px 0">' + (LIVE ? monthName() + ' so far. Expected = payouts still due this month.' : 'December so far. Expected = pending payouts for Dec 16–25.') + '</div></section>';
+  var spent = LIVE ? spentFor(TODAY.slice(0, 7)).total : state.expenses.reduce(function (s, e) { return s + e.a; }, 0);
+  var h = '<section><button class="btn primary" style="width:100%;padding:12px" data-act="add-exp">+ Add expense from a receipt</button></section>' + calcButton() + '<section><div class="stats"><div class="stat"><b>' + peso(TOT.received) + '</b><span>Received</span></div><div class="stat"><b>' + peso(TOT.expected) + '</b><span>Expected</span></div><div class="stat"><b>' + peso(spent) + '</b><span>Spent</span></div></div><div class="sub" style="margin:6px 2px 0">' + (LIVE ? monthName() + ' so far: money in, payouts still due, and money spent this month.' : 'December so far. Expected = pending payouts for Dec 16–25.') + '</div></section>';
   h += monthlyIncome();
   if (TOT.petty) {
   h += '<section><h2>Petty cash</h2><div class="card"><div class="row"><div class="grow"><div class="title">' + peso(TOT.petty.left) + ' left</div><div class="sub">of ' + peso(TOT.petty.of) + ' ' + TOT.petty.note + '</div></div><span class="pill ok">Healthy</span></div><div class="bar"><i style="width:81%"></i></div></div></section>';
   }
   h += '<section><h2>To reimburse · ' + peso(sumRe) + '</h2><div class="stack">' + (toRe.length ? toRe.map(expenseRow).join('') : '<div class="card empty">Nothing to reimburse.</div>') + '</div></section>';
-  h += '<section><h2>Recent expenses</h2><div class="stack">' + state.expenses.filter(function (e) { return e.st === 'Paid'; }).map(expenseRow).join('') + '</div></section>';
+  h += '<section><h2>Recent expenses</h2><div class="stack">' + state.expenses.filter(function (e) { return e.st === 'Paid'; }).slice(0, 20).map(expenseRow).join('') + '</div></section>';
   return h + activityBlock();
 }
 
