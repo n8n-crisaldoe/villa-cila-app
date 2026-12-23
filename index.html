@@ -253,6 +253,7 @@ var API_DEFAULT = 'https://villacila-automation.duckdns.org/webhook/villa-app'; 
 var API_URL = ''; try { API_URL = localStorage.getItem('vc-api') || ''; } catch (e0) {}
 API_URL = API_URL || API_DEFAULT;
 var SHOT_URL = API_URL.replace(/villa-app\/?$/, 'villa-app-shot');
+var ACT_URL = API_URL.replace(/villa-app\/?$/, 'villa-app-action');
 var TGAPP = (window.Telegram && window.Telegram.WebApp) || null;
 var LIVE = !!(API_URL && TGAPP && TGAPP.initData);
 function manilaISO() { return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10); }
@@ -728,7 +729,8 @@ document.addEventListener('input', function (ev) { var k = ev.target.dataset && 
 function render() {
   var s = SCREENS[state.tab];
   var isT = state.tab === 'today';
-  document.getElementById('h-title').textContent = isT ? 'Good afternoon, Luis!' : s[1];
+  var hr = +new Date(Date.now() + 8 * 3600000).toISOString().slice(11, 13), nm = (TGAPP && TGAPP.initDataUnsafe && TGAPP.initDataUnsafe.user && TGAPP.initDataUnsafe.user.first_name) || 'Luis';
+  document.getElementById('h-title').textContent = isT ? (hr < 12 ? 'Good morning, ' : hr < 18 ? 'Good afternoon, ' : 'Good evening, ') + nm + '!' : s[1];
   document.getElementById('h-sub').textContent = isT ? "Here's what's happening at Villa Cila today." : s[2]();
   document.getElementById('view').innerHTML = state.loading ? '<div class="card empty">Loading your data\u2026</div>' : state.loadErr ? '<div class="card"><div class="title">Cannot open yet</div><div class="sub" style="margin-top:6px">' + esc(state.loadErr) + '</div><div class="field"><label for="api-in">Server address (only change this if it is wrong)</label><input id="api-in" value="' + esc(API_URL) + '"></div><div class="actions"><button class="btn" data-act="save-api">Save address</button><button class="btn quiet" data-act="reset-api">Use the default</button></div></div>' : s[0]() + linksBlock(state.tab);
   renderTabs();
@@ -793,8 +795,47 @@ function ptop(t) { return '<div class="ptop"><h3>' + t + '</h3><button class="xb
 function toIso(d) { var M = {Jan:1,Feb:2,Mar:3,Apr:4,May:5,Jun:6,Jul:7,Aug:8,Sep:9,Oct:10,Nov:11,Dec:12}, m = String(d).match(/^(\w{3}) (\d+)$/); return m ? '2026-' + String(M[m[1]]).padStart(2,'0') + '-' + String(m[2]).padStart(2,'0') : TODAY; }
 function opts(list, cur, ph) { return (ph ? '<option value="">' + ph + '</option>' : '') + list.map(function (x) { return '<option' + (x === cur ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join(''); }
 function tag(k) { var v = state.form.src[k]; return v ? '<span class="src ' + v + '">' + (v === 'read' ? 'read from receipt' : 'please check') + '</span>' : ''; }
+var PAY_METHODS = ['GCash', 'Bank Transfer', 'Cash', 'Petty Cash', 'Check'];
+function openDone(id) {
+  var t = byId(state.tasks, id); if (!t) return;
+  var bill = /bill/i.test(t.kind || '');
+  var m = String(t.note || '').match(/\u20b1\s*([\d,]+(?:\.\d+)?)/);
+  state.form = { kind: 'done', id: id, bill: bill, busy: false, err: '', src: {}, f: { amount: m ? m[1].replace(/,/g, '') : '', method: 'GCash', date: TODAY } };
+}
+function doneFormHtml() {
+  var F = state.form, t = byId(state.tasks, F.id) || { t: '' };
+  var h = '<div class="fsheet" data-bg><div class="panel" role="dialog" aria-label="Mark done">' + ptop(F.bill ? 'Mark as paid' : 'Mark as done');
+  h += '<div class="sub"><b>' + esc(t.t) + '</b>' + (t.due ? ' \u00b7 ' + esc(t.due) : '') + '</div>';
+  if (F.bill) {
+    h += '<div class="sub" style="margin-top:6px">This adds the payment to the Expenses tab, so the reminder stops.</div>';
+    h += '<div class="two"><div class="field"><label for="d-amt">Amount paid (\u20b1)</label><input id="d-amt" inputmode="decimal" data-f="amount" value="' + esc(F.f.amount) + '" placeholder="e.g. 2155"></div>' +
+      '<div class="field"><label for="d-m">Paid with</label><select id="d-m" data-f="method">' + opts(PAY_METHODS, F.f.method) + '</select></div></div>';
+  } else {
+    h += '<div class="sub" style="margin-top:6px">This saves today as the date it was done' + (/once/i.test(t.repeat || '') ? ' and closes it.' : ' and moves it to its next date.') + '</div>';
+  }
+  h += '<div class="field"><label for="d-date">Date</label><input id="d-date" type="date" data-f="date" max="' + TODAY + '" value="' + esc(F.f.date) + '"></div>';
+  if (F.err) h += '<div class="err">' + esc(F.err) + '</div>';
+  h += '<div class="actions"><button class="btn primary" data-act="save-done"' + (F.busy ? ' disabled' : '') + '>' + (F.busy ? 'Saving\u2026' : F.bill ? 'Save payment' : 'Mark done') + '</button><button class="btn quiet" data-act="close-form">Cancel</button></div>';
+  return h + '</div></div>';
+}
+function saveDone() {
+  var F = state.form; if (!F || F.busy) return;
+  if (F.bill && !(parseFloat(String(F.f.amount).replace(/,/g, '')) > 0)) { F.err = 'Type the amount you paid.'; render(); return; }
+  F.busy = true; F.err = ''; render();
+  var p = new URLSearchParams({ i: TGAPP.initData, action: 'done', id: F.id, amount: F.f.amount || '', method: F.f.method || '', date: F.f.date || TODAY });
+  fetch(ACT_URL + '?' + p.toString(), { cache: 'no-store' })
+    .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The server sent something unexpected (' + r.status + ').' }; }); })
+    .catch(function () { return { ok: false, error: 'Could not reach the server. Is workflow 08 published?' }; })
+    .then(function (j) {
+      if (!state.form) return;
+      if (!j || !j.ok) { state.form.busy = false; state.form.err = (j && (j.error || j.reason)) || 'Could not save.'; render(); return; }
+      state.form = null; render(); toast(j.message || 'Saved.');
+      loadLive(true);
+    });
+}
 function formHtml() {
   var F = state.form; if (!F) return '';
+  if (F.kind === 'done') return doneFormHtml();
   if (F.kind === 'task') return taskFormHtml();
   var h = '<div class="fsheet" data-bg><div class="panel" role="dialog" aria-label="Add expense">';
   if (F.step === 'upload') {
@@ -915,7 +956,10 @@ document.addEventListener('click', function (ev) {
   var el = ev.target.closest('[data-cp],[data-cm],[data-sample],[data-calday],[data-tab],[data-open],[data-filter],[data-task],[data-act],[data-undo]');
   if (!el) return;
   var d = el.dataset;
-  if (LIVE) { var okAct = { 'reset-api': 1, 'save-api': 1, 'cal-prev': 1, 'cal-next': 1, 'inc-prev': 1, 'inc-next': 1, 'open-calc': 1, 'calc-back': 1, 'open-bcom': 1, 'close-form': 1, 'shot': 1 }; if ((d.act && !okAct[d.act]) || d.task !== undefined || d.undo !== undefined) { toast('This screen is view-only for now. Saving to your sheet comes in the next step.'); return; } }
+  if (LIVE) { var okAct = { 'reset-api': 1, 'save-api': 1, 'cal-prev': 1, 'cal-next': 1, 'inc-prev': 1, 'inc-next': 1, 'open-calc': 1, 'calc-back': 1, 'open-bcom': 1, 'close-form': 1, 'shot': 1 }; if (d.task !== undefined) { openDone(d.task); render(); return; }
+    okAct['save-done'] = 1;
+    if ((d.act && !okAct[d.act]) || d.undo !== undefined) { toast('This screen is view-only for now. Saving to your sheet comes in the next step.'); return; } }
+  if (d.act === 'save-done') { saveDone(); return; }
   if (d.cp) { state.calc.plat = d.cp; render(); return; }
   if (d.cm) { state.calc.mode = d.cm; render(); return; }
   if (d.sample) { state.calc = Object.assign({}, CALC0, d.sample === '1' ? { plat: 'airbnb', mode: 'fwd', rate: '5067', nights: '6', cleaning: '0' } : { plat: 'booking', mode: 'fwd', rate: '6236.40', nights: '5', cleaning: '0' }); render(); return; }
