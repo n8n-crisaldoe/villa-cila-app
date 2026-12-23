@@ -255,7 +255,17 @@ API_URL = API_URL || API_DEFAULT;
 var SHOT_URL = API_URL.replace(/villa-app\/?$/, 'villa-app-shot');
 var ACT_URL = API_URL.replace(/villa-app\/?$/, 'villa-app-action');
 var TGAPP = (window.Telegram && window.Telegram.WebApp) || null;
-var LIVE = !!(API_URL && TGAPP && TGAPP.initData);
+/* Telegram's sign-in: from its script, or straight from the address Telegram opened (if the script did not load or lost it) */
+var INIT = (function () {
+  if (TGAPP && TGAPP.initData) return TGAPP.initData;
+  function fromHash(h) { try { var p = new URLSearchParams(String(h || '').replace(/^#/, '')); return p.get('tgWebAppData') || ''; } catch (e) { return ''; } }
+  var v = fromHash(location.hash); if (v) return v;
+  try { var ss = JSON.parse(sessionStorage.getItem('__telegram__initParams') || '{}'); if (ss && ss.tgWebAppData) return ss.tgWebAppData; } catch (e) {}
+  return '';
+})();
+var IN_TG = !!INIT || /tgWebApp/.test(location.hash) || !!(TGAPP && TGAPP.platform && TGAPP.platform !== 'unknown');
+var LIVE = !!(API_URL && INIT);
+var NO_SIGNIN = IN_TG && !INIT;   // opened in Telegram but without a sign-in: never show sample data then
 function manilaISO() { return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10); }
 var TODAY = LIVE ? manilaISO() : '2026-12-16';
 var TOT = { received: 14615, expected: 40014, petty: { left: 2840, of: 3500, note: 'released to Dexter on Dec 9' } };
@@ -365,7 +375,7 @@ function loadLive(silent) {
     setBanner('Loading your data from the sheets\u2026');
     render();
   }
-  return fetch(API_URL + (API_URL.indexOf('?') < 0 ? '?' : '&') + 'i=' + encodeURIComponent(TGAPP.initData), { cache: 'no-store' })
+  return fetch(API_URL + (API_URL.indexOf('?') < 0 ? '?' : '&') + 'i=' + encodeURIComponent(INIT), { cache: 'no-store' })
     .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The server sent something unexpected (' + r.status + ').' }; }); })
     .then(function (j) {
       state.loading = false;
@@ -384,7 +394,7 @@ var shotFor = '', shotBusy = false;
 function sendOne(file) {
   return shrink(file).then(function (blob) {
     var fd = new FormData();
-    fd.append('i', TGAPP.initData); fd.append('id', shotFor || ''); fd.append('shot', blob, 'screenshot.jpg');
+    fd.append('i', INIT); fd.append('id', shotFor || ''); fd.append('shot', blob, 'screenshot.jpg');
     return fetch(SHOT_URL, { method: 'POST', body: fd });
   }).then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The server sent something unexpected (' + r.status + ').' }; }); })
     .catch(function () { return { ok: false, error: 'Could not send it. Check your internet.' }; });
@@ -732,6 +742,7 @@ function render() {
   var hr = +new Date(Date.now() + 8 * 3600000).toISOString().slice(11, 13), nm = (TGAPP && TGAPP.initDataUnsafe && TGAPP.initDataUnsafe.user && TGAPP.initDataUnsafe.user.first_name) || 'Luis';
   document.getElementById('h-title').textContent = isT ? (hr < 12 ? 'Good morning, ' : hr < 18 ? 'Good afternoon, ' : 'Good evening, ') + nm + '!' : s[1];
   document.getElementById('h-sub').textContent = isT ? "Here's what's happening at Villa Cila today." : s[2]();
+  if (NO_SIGNIN) { document.getElementById('view').innerHTML = '<div class="card"><div class="title">Open the app from the bot</div><div class="sub" style="margin-top:6px">Telegram did not pass your sign-in, so your data cannot load. Close this window, fully close Telegram, then open your private chat with Villa Cila Assistant V2 and tap the <b>Open App</b> button next to the message box.</div></div>'; return; }
   document.getElementById('view').innerHTML = state.loading ? '<div class="card empty">Loading your data\u2026</div>' : state.loadErr ? '<div class="card"><div class="title">Cannot open yet</div><div class="sub" style="margin-top:6px">' + esc(state.loadErr) + '</div><div class="field"><label for="api-in">Server address (only change this if it is wrong)</label><input id="api-in" value="' + esc(API_URL) + '"></div><div class="actions"><button class="btn" data-act="save-api">Save address</button><button class="btn quiet" data-act="reset-api">Use the default</button></div></div>' : s[0]() + linksBlock(state.tab);
   renderTabs();
   document.getElementById('formroot').innerHTML = formHtml();
@@ -822,8 +833,31 @@ function saveDone() {
   var F = state.form; if (!F || F.busy) return;
   if (F.bill && !(parseFloat(String(F.f.amount).replace(/,/g, '')) > 0)) { F.err = 'Type the amount you paid.'; render(); return; }
   F.busy = true; F.err = ''; render();
-  var p = new URLSearchParams({ i: TGAPP.initData, action: 'done', id: F.id, amount: F.f.amount || '', method: F.f.method || '', date: F.f.date || TODAY });
+  var p = new URLSearchParams({ i: INIT, action: 'done', id: F.id, amount: F.f.amount || '', method: F.f.method || '', date: F.f.date || TODAY });
   fetch(ACT_URL + '?' + p.toString(), { cache: 'no-store' })
+    .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The server sent something unexpected (' + r.status + ').' }; }); })
+    .catch(function () { return { ok: false, error: 'Could not reach the server. Is workflow 08 published?' }; })
+    .then(function (j) {
+      if (!state.form) return;
+      if (!j || !j.ok) { state.form.busy = false; state.form.err = (j && (j.error || j.reason)) || 'Could not save.'; render(); return; }
+      state.form = null; render(); toast(j.message || 'Saved.');
+      loadLive(true);
+    });
+}
+function reimbFormHtml() {
+  var F = state.form, e = byId(state.expenses, F.id) || { t: '', a: 0 };
+  var h = '<div class="fsheet" data-bg><div class="panel" role="dialog" aria-label="Mark reimbursed">' + ptop('Mark reimbursed');
+  h += '<div class="sub"><b>' + esc(e.t) + '</b> \u00b7 ' + peso(e.a) + ' \u00b7 ' + esc(F.id) + '</div>';
+  h += '<div class="sub" style="margin-top:6px">This changes its status in the Expenses tab to \u201cReimbursed - Paid\u201d. Only do this once the money has been paid back.</div>';
+  if (F.err) h += '<div class="err">' + esc(F.err) + '</div>';
+  h += '<div class="actions"><button class="btn primary" data-act="save-reimb"' + (F.busy ? ' disabled' : '') + '>' + (F.busy ? 'Saving\u2026' : 'Yes, it was paid back') + '</button><button class="btn quiet" data-act="close-form">Cancel</button></div>';
+  return h + '</div></div>';
+}
+function sendAction(params) {
+  var F = state.form; if (!F || F.busy) return;
+  F.busy = true; F.err = ''; render();
+  params.i = INIT;
+  fetch(ACT_URL + '?' + new URLSearchParams(params).toString(), { cache: 'no-store' })
     .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The server sent something unexpected (' + r.status + ').' }; }); })
     .catch(function () { return { ok: false, error: 'Could not reach the server. Is workflow 08 published?' }; })
     .then(function (j) {
@@ -836,6 +870,7 @@ function saveDone() {
 function formHtml() {
   var F = state.form; if (!F) return '';
   if (F.kind === 'done') return doneFormHtml();
+  if (F.kind === 'reimb') return reimbFormHtml();
   if (F.kind === 'task') return taskFormHtml();
   var h = '<div class="fsheet" data-bg><div class="panel" role="dialog" aria-label="Add expense">';
   if (F.step === 'upload') {
@@ -957,9 +992,11 @@ document.addEventListener('click', function (ev) {
   if (!el) return;
   var d = el.dataset;
   if (LIVE) { var okAct = { 'reset-api': 1, 'save-api': 1, 'cal-prev': 1, 'cal-next': 1, 'inc-prev': 1, 'inc-next': 1, 'open-calc': 1, 'calc-back': 1, 'open-bcom': 1, 'close-form': 1, 'shot': 1 }; if (d.task !== undefined) { openDone(d.task); render(); return; }
-    okAct['save-done'] = 1;
+    if (d.act === 'exp-paid') { var ex = byId(state.expenses, d.id); if (ex) { state.form = { kind: 'reimb', id: d.id, busy: false, err: '', src: {}, f: {} }; render(); } return; }
+    okAct['save-done'] = 1; okAct['save-reimb'] = 1;
     if ((d.act && !okAct[d.act]) || d.undo !== undefined) { toast('This screen is view-only for now. Saving to your sheet comes in the next step.'); return; } }
   if (d.act === 'save-done') { saveDone(); return; }
+  if (d.act === 'save-reimb') { sendAction({ action: 'reimbursed', code: state.form.id }); return; }
   if (d.cp) { state.calc.plat = d.cp; render(); return; }
   if (d.cm) { state.calc.mode = d.cm; render(); return; }
   if (d.sample) { state.calc = Object.assign({}, CALC0, d.sample === '1' ? { plat: 'airbnb', mode: 'fwd', rate: '5067', nights: '6', cleaning: '0' } : { plat: 'booking', mode: 'fwd', rate: '6236.40', nights: '5', cleaning: '0' }); render(); return; }
