@@ -996,7 +996,20 @@ document.addEventListener('click', function (ev) {
     okAct['save-done'] = 1; okAct['save-reimb'] = 1;
     if ((d.act && !okAct[d.act]) || d.undo !== undefined) { toast('This screen is view-only for now. Saving to your sheet comes in the next step.'); return; } }
   if (d.act === 'save-done') { saveDone(); return; }
-  if (d.act === 'save-reimb') { sendAction({ action: 'reimbursed', code: state.form.id }); return; }
+  if (d.act === 'save-reimb') {
+    var rid = state.form.id, rx = byId(state.expenses, rid), oldSt = rx ? rx.st : null;
+    if (rx) rx.st = 'Reimbursed - Paid';
+    state.form = null; render(); toast(rid + ' marked reimbursed. Saving\u2026');
+    fetch(ACT_URL + '?' + new URLSearchParams({ action: 'reimbursed', code: rid, i: INIT }).toString(), { cache: 'no-store' })
+      .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The server sent something unexpected (' + r.status + ').' }; }); })
+      .catch(function () { return { ok: false, error: 'Could not reach the server.' }; })
+      .then(function (j) {
+        if (j && j.ok) { toast(rid + ' saved as reimbursed.'); loadLive(true); return; }
+        if (rx) rx.st = oldSt; render();
+        toast('Not saved: ' + ((j && (j.error || j.reason)) || 'please try again.'));
+      });
+    return;
+  }
   if (d.cp) { state.calc.plat = d.cp; render(); return; }
   if (d.cm) { state.calc.mode = d.cm; render(); return; }
   if (d.sample) { state.calc = Object.assign({}, CALC0, d.sample === '1' ? { plat: 'airbnb', mode: 'fwd', rate: '5067', nights: '6', cleaning: '0' } : { plat: 'booking', mode: 'fwd', rate: '6236.40', nights: '5', cleaning: '0' }); render(); return; }
