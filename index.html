@@ -384,7 +384,7 @@ function loadLive(silent) {
       state.bookings = j.bookings; state.expenses = j.expenses.map(function (e) { e.ask = false; return e; });
       state.tasks = j.tasks.map(function (t) { t.tone = toneFor(t.iso, t.urgent); t.due = dueText(t.iso); t.done = false; return t; });
       TOT = { received: j.totals.received, expected: monthExpected(), petty: null };
-      setBanner('Live data from your sheets. Booking screenshots can be sent from here. Other changes are view-only for now.');
+      setBanner('Live data from your sheets. Changes you make here are saved to your sheet.');
       render();
     })
     .catch(function () { state.loading = false; if (silent) return; state.loadErr = 'Could not reach the server. Most often the address below is wrong or workflow 06 is not published. In n8n, open workflow 06, tap the first node (Mini App Opens) and copy its Production URL into the box.'; setBanner('Could not load your data.'); render(); });
@@ -418,7 +418,7 @@ function sendShots(files) {
   shotBusy = true;
   function finish() {
     shotBusy = false;
-    setBanner('Live data from your sheets. Booking screenshots can be sent from here. Other changes are view-only for now.');
+    setBanner('Live data from your sheets. Changes you make here are saved to your sheet.');
     var head = list.length === 1 ? '' : good + ' of ' + list.length + ' done. ';
     toast(head + msgs.join(' \u2022 '));
     var t = document.getElementById('toast'); clearTimeout(toast.h); toast.h = setTimeout(function () { t.hidden = true; }, 15000);
@@ -746,6 +746,14 @@ function render() {
   document.getElementById('view').innerHTML = state.loading ? '<div class="card empty">Loading your data\u2026</div>' : state.loadErr ? '<div class="card"><div class="title">Cannot open yet</div><div class="sub" style="margin-top:6px">' + esc(state.loadErr) + '</div><div class="field"><label for="api-in">Server address (only change this if it is wrong)</label><input id="api-in" value="' + esc(API_URL) + '"></div><div class="actions"><button class="btn" data-act="save-api">Save address</button><button class="btn quiet" data-act="reset-api">Use the default</button></div></div>' : s[0]() + linksBlock(state.tab);
   renderTabs();
   document.getElementById('formroot').innerHTML = formHtml();
+  if (LIVE) pruneDead();
+}
+/* Live mode rule: a button is shown only if it really saves or works. Anything not on this list is removed, so there is never a "view-only" dead end. */
+var LIVE_ACTS = { 'reset-api': 1, 'save-api': 1, 'cal-prev': 1, 'cal-next': 1, 'inc-prev': 1, 'inc-next': 1, 'open-calc': 1, 'calc-back': 1, 'open-bcom': 1, 'close-form': 1, 'shot': 1,
+  'save-done': 1, 'save-reimb': 1, 'exp-paid': 1, 'add-exp': 1, 'manual': 1, 'save-exp': 1 };
+function pruneDead() {
+  var els = document.querySelectorAll('[data-act],[data-undo]');
+  for (var i = 0; i < els.length; i++) { var a = els[i].getAttribute('data-act'); if (els[i].hasAttribute('data-undo') || !LIVE_ACTS[a]) els[i].remove(); }
 }
 
 
@@ -985,16 +993,34 @@ function saveForm() {
   render();
   record(code + ' saved: ' + e.t + ' ' + peso(amt), function () { state.expenses.splice(state.expenses.indexOf(e), 1); state.nextExp--; render(); });
 }
+function saveExpLive() {
+  var F = state.form, f = F.f, amt = parseFloat(String(f.amount).replace(/[^0-9.]/g, ''));
+  F.err = !f.desc.trim() ? 'Add a short description.' : !(amt > 0) ? 'Enter the amount.' : !f.cat ? 'Choose a category.' : '';
+  if (F.err) { render(); return; }
+  var own = /personal/.test(f.by), tmp = { id: 'Saving\u2026', d: fmtDate(f.date), iso: f.date, t: f.desc.trim(), c: f.cat, a: amt, st: own ? 'For reimbursement' : 'Paid', method: f.method, by: f.by };
+  state.expenses.unshift(tmp); state.form = null; render(); toast('Saving ' + tmp.t + '\u2026');
+  fetch(ACT_URL + '?' + new URLSearchParams({ action: 'add_expense', desc: tmp.t, amount: String(amt), cat: f.cat, date: f.date, method: f.method, by: f.by, payee: f.payee.trim(), ref: f.ref.trim(), i: INIT }).toString(), { cache: 'no-store' })
+    .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The server sent something unexpected (' + r.status + ').' }; }); })
+    .catch(function () { return { ok: false, error: 'Could not reach the server.' }; })
+    .then(function (j) {
+      if (j && j.ok) { toast(j.message || 'Saved.'); loadLive(true); return; }
+      var k = state.expenses.indexOf(tmp); if (k >= 0) state.expenses.splice(k, 1); render();
+      toast('Not saved: ' + ((j && (j.error || j.reason)) || 'please try again.'));
+    });
+}
 function byId(list, id) { return list.filter(function (x) { return x.id === id; })[0]; }
 document.addEventListener('click', function (ev) {
   if (ev.target.hasAttribute && ev.target.hasAttribute('data-bg')) { state.form = null; render(); return; }
   var el = ev.target.closest('[data-cp],[data-cm],[data-sample],[data-calday],[data-tab],[data-open],[data-filter],[data-task],[data-act],[data-undo]');
   if (!el) return;
   var d = el.dataset;
-  if (LIVE) { var okAct = { 'reset-api': 1, 'save-api': 1, 'cal-prev': 1, 'cal-next': 1, 'inc-prev': 1, 'inc-next': 1, 'open-calc': 1, 'calc-back': 1, 'open-bcom': 1, 'close-form': 1, 'shot': 1 }; if (d.task !== undefined) { openDone(d.task); render(); return; }
-    if (d.act === 'exp-paid') { var ex = byId(state.expenses, d.id); if (ex) { state.form = { kind: 'reimb', id: d.id, busy: false, err: '', src: {}, f: {} }; render(); } return; }
-    okAct['save-done'] = 1; okAct['save-reimb'] = 1;
-    if ((d.act && !okAct[d.act]) || d.undo !== undefined) { toast('This screen is view-only for now. Saving to your sheet comes in the next step.'); return; } }
+  if (LIVE) {
+    if (d.task !== undefined) { openDone(d.task); render(); return; }
+    if (d.act === 'exp-paid') { if (byId(state.expenses, d.id)) { state.form = { kind: 'reimb', id: d.id, busy: false, err: '', src: {}, f: {} }; render(); } return; }
+    if (d.act === 'add-exp') { openForm(); state.form.step = 'form'; render(); return; }
+    if (d.act === 'save-exp') { saveExpLive(); return; }
+    if ((d.act && !LIVE_ACTS[d.act]) || d.undo !== undefined) { render(); return; }
+  }
   if (d.act === 'save-done') { saveDone(); return; }
   if (d.act === 'save-reimb') {
     var rid = state.form.id, rx = byId(state.expenses, rid), oldSt = rx ? rx.st : null;
