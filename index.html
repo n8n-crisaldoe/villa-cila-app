@@ -109,9 +109,11 @@ h2 { font-family: var(--font-head); font-size: 15px; letter-spacing: 0.01em; col
 .cal-day.sel, .cal-day.sel.ab, .cal-day.sel.bc, .cal-day.sel.need, .cal-day.sel.both { background: var(--accent); color: var(--accent-ink); }
 .cal-day:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .cal-dot { display: flex; gap: 2px; height: 5px; }
-.cal-day { min-height: 46px; }
+.cal-day { min-height: 54px; gap: 1px; }
 .cal-pr { font-size: 9.5px; font-weight: 600; line-height: 1; color: var(--ink-2); letter-spacing: -.2px; }
 .cal-pr.set { color: var(--ink); }
+.cal-pr.ab { color: #c23a4b; } .cal-pr.bc { color: #2456c4; }
+.cal-day.sel .cal-pr.ab, .cal-day.sel .cal-pr.bc { color: var(--accent-ink); }
 .cal-day.sel .cal-pr { color: var(--accent-ink); }
 .cal-day.open { box-shadow: inset 0 0 0 2px var(--bad); }
 .rate-tg { display: flex; gap: 6px; align-items: center; margin: 0 0 8px; font-size: 12.5px; color: var(--ink-2); flex-wrap: wrap; }
@@ -279,7 +281,7 @@ var TODAY = LIVE ? manilaISO() : '2026-12-16';
 var TOT = { received: 14615, expected: 40014, petty: { left: 2840, of: 3500, note: 'released to Dexter on Dec 9' } };
 /* ---- sample data (drawn from the real sheets; the live app reads them through n8n) ---- */
 var state = {
-  tab: 'today', filter: 'upcoming', open: {}, activity: [], form: null, nextExp: 96, nextTask: 20, calM: +TODAY.slice(0, 4) * 12 + (+TODAY.slice(5, 7) - 1), calSel: null, rates: {}, rateCh: 'ab', loading: false, loadErr: '',
+  tab: 'today', filter: 'upcoming', open: {}, activity: [], form: null, nextExp: 96, nextTask: 20, calM: +TODAY.slice(0, 4) * 12 + (+TODAY.slice(5, 7) - 1), calSel: null, rates: { 'default': { ab: 4500, bc: 5000 } }, rateCh: 'ab', loading: false, loadErr: '',
   bookings: [
     { id: 'BK-0023', ch: 'Airbnb', guest: 'Justin Victoria', type: 'Villa', inD: 'Dec 16', outD: 'Dec 22', nights: 6, guests: '2 guests', gross: 29490, net: 29490, status: 'Pending', credit: 'Dec 17', when: 'Arrives today' },
     { id: 'BK-0034', ch: 'Booking.com', guest: 'Booking.com guest 6216634999', type: '', inD: 'Dec 17', outD: '', nights: 0, guests: '', gross: 0, net: 0, status: 'Pending', credit: '', when: 'Tomorrow', needs: true },
@@ -571,7 +573,7 @@ function dayInfo(k) {
 function kfmt(v) { return v >= 1000 ? (Math.round(v / 100) / 10).toString().replace(/\.0$/, '') + 'k' : String(Math.round(v)); }
 function perNight(b) { return b.gross && b.nights ? b.gross / b.nights : 0; }
 function netNight(b) { return b.net && b.nights ? b.net / b.nights : 0; }
-function rateFor(k) { return (state.rates || {})[k] || null; }
+function rateFor(k) { var R = state.rates || {}; return R[k] ? R[k] : R['default'] ? { ab: R['default'].ab, bc: R['default'].bc, usual: true } : null; }
 function isoPlus(k, n) { var d = new Date(k + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
 /* nights with no booking, from tonight up to `days` ahead */
 function emptyNights(days) {
@@ -598,7 +600,7 @@ function emptyBox() {
 }
 function miniCal() {
   var y = Math.floor(state.calM / 12), m = state.calM % 12, first = new Date(Date.UTC(y, m, 1)), lead = first.getUTCDay(), days = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
-  var todayK = TODAY, h = '<div class="cal"><div class="rate-tg">Prices on free days:<button data-act="rate-ch" data-ch="ab" class="' + (state.rateCh === 'ab' ? 'on' : '') + '">Airbnb</button><button data-act="rate-ch" data-ch="bc" class="' + (state.rateCh === 'bc' ? 'on' : '') + '">Booking.com</button></div><div class="cal-top"><button class="cal-nav" data-act="cal-prev" aria-label="Previous month">‹</button><b>' + MFULL[m] + ' ' + y + '</b><button class="cal-nav" data-act="cal-next" aria-label="Next month">›</button></div><div class="cal-grid">';
+  var todayK = TODAY, h = '<div class="cal"><div class="cal-top"><button class="cal-nav" data-act="cal-prev" aria-label="Previous month">‹</button><b>' + MFULL[m] + ' ' + y + '</b><button class="cal-nav" data-act="cal-next" aria-label="Next month">›</button></div><div class="cal-grid">';
   ['S','M','T','W','T','F','S'].forEach(function (d) { h += '<div class="cal-dow">' + d + '</div>'; });
   for (var i = 0; i < lead; i++) h += '<div></div>';
   for (var d = 1; d <= days; d++) {
@@ -606,11 +608,11 @@ function miniCal() {
     var dots = inf.arr.concat(inf.dep).slice(0, 3).map(function (b) { return '<i class="' + (b.needs ? 'need' : b.ch === 'Airbnb' ? 'ab' : 'bc') + '"></i>'; }).join('');
     var live1 = cov.filter(function (b) { return b.status !== 'Cancelled'; }), pr = '', dd = daysTo(k);
     if (live1.length) { var pn = perNight(live1[0]); pr = pn ? '<span class="cal-pr set">' + kfmt(pn) + '</span>' : ''; }
-    else { var rt = rateFor(k), rv = rt ? rt[state.rateCh] : 0; pr = rv ? '<span class="cal-pr">' + kfmt(rv) + '</span>' : ''; }
+    else { var rt = rateFor(k); pr = rt ? (rt.ab ? '<span class="cal-pr ab">' + kfmt(rt.ab) + '</span>' : '') + (rt.bc ? '<span class="cal-pr bc">' + kfmt(rt.bc) + '</span>' : '') : ''; }
     var open = !live1.length && dd >= 0 && dd < 7;
     h += '<button class="cal-day ' + cls + (open ? ' open' : '') + (k === todayK ? ' today' : '') + (k === state.calSel ? ' sel' : '') + '" data-calday="' + k + '" aria-label="' + MN[m] + ' ' + d + (busy ? ', booked' : open ? ', no booking yet' : '') + '"><span>' + d + '</span>' + pr + '<span class="cal-dot">' + dots + '</span></button>';
   }
-  h += '</div><div class="cal-leg"><span><i class="blk" style="background:#e0475a"></i>Airbnb</span><span><i class="blk" style="background:#2f6bf0"></i>Booking.com</span><span><i class="blk" style="background:var(--warn)"></i>Needs details</span><span><i class="blk" style="background:transparent;box-shadow:inset 0 0 0 2px var(--bad)"></i>Empty in next 7 days</span></div><div class="sub" style="margin-top:4px">Small number = price per night (4.5k = ₱4,500). Booked days show what the guest pays; free days show your rate.</div></div>';
+  h += '</div><div class="cal-leg"><span><i class="blk" style="background:#e0475a"></i>Airbnb</span><span><i class="blk" style="background:#2f6bf0"></i>Booking.com</span><span><i class="blk" style="background:var(--warn)"></i>Needs details</span><span><i class="blk" style="background:transparent;box-shadow:inset 0 0 0 2px var(--bad)"></i>Empty in next 7 days</span></div><div class="sub" style="margin-top:4px">Small number = price per night (4.5k = ₱4,500). Booked days show what the guest pays. Free days show your rates: <b style="color:#c23a4b">red = Airbnb</b>, <b style="color:#2456c4">blue = Booking.com</b>.</div></div>';
   var sk = state.calSel; if (!sk) return h + '<div class="sub" style="margin:8px 2px 0">Tap a day to see who arrives, leaves or stays. Tap it again to close.</div>';
   var inf = dayInfo(sk), mm = +sk.slice(5, 7) - 1, label = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][new Date(sk + 'T00:00:00Z').getUTCDay()] + ', ' + MN[mm] + ' ' + (+sk.slice(8, 10)) + ', ' + sk.slice(0, 4);
   var rows = [];
@@ -623,14 +625,19 @@ function miniCal() {
 }
 function rateCard(k) {
   var r = rateFor(k);
-  return '<div class="card"><div class="row"><div class="grow"><div class="title">Your rates for this night</div><div class="sub">Airbnb ' + (r && r.ab ? peso(r.ab) : 'not set') + ' \u00b7 Booking.com ' + (r && r.bc ? peso(r.bc) : 'not set') + '</div></div><button class="btn" data-act="open-rates">Set rates</button></div></div>';
+  return '<div class="card"><div class="title">Your rates for this night' + (r && r.usual ? ' <span class="pill mute">usual rate</span>' : r ? ' <span class="pill ok">set for this date</span>' : '') + '</div><div class="sub">Airbnb ' + (r && r.ab ? peso(r.ab) : 'not set') + ' \u00b7 Booking.com ' + (r && r.bc ? peso(r.bc) : 'not set') + '</div>' +
+    '<div class="actions" style="margin-top:8px"><button class="btn" data-act="open-rates">Set rates for dates</button><button class="btn quiet" data-act="open-usual">Change usual rates</button></div></div>';
 }
+function openUsual() { var r = (state.rates || {})['default'] || {}; state.form = { kind: 'rates', usual: true, busy: false, err: '', src: {}, f: { from: 'default', to: 'default', ab: r.ab ? String(r.ab) : '', bc: r.bc ? String(r.bc) : '' } }; }
 function openRates(k) { var r = rateFor(k) || {}; state.form = { kind: 'rates', busy: false, err: '', src: {}, f: { from: k, to: k, ab: r.ab ? String(r.ab) : '', bc: r.bc ? String(r.bc) : '' } }; }
 function ratesFormHtml() {
-  var F = state.form, f = F.f, h = '<div class="fsheet" data-bg><div class="panel" role="dialog" aria-label="Set rates">' + ptop('Set your nightly rates');
-  h += '<div class="sub">Saved in the Rates tab of your sheet. Choose one night or a range. Leave a box empty to clear that rate.</div>';
-  h += '<div class="field"><label for="r-from">From night</label><input id="r-from" type="date" data-f="from" value="' + esc(f.from) + '"></div>';
-  h += '<div class="field"><label for="r-to">To night (same date for one night)</label><input id="r-to" type="date" data-f="to" value="' + esc(f.to) + '"></div>';
+  var F = state.form, f = F.f, h = '<div class="fsheet" data-bg><div class="panel" role="dialog" aria-label="Set rates">' + ptop(F.usual ? 'Usual nightly rates' : 'Set rates for dates');
+  if (F.usual) h += '<div class="sub">Used for every night that has no rate of its own. Saved in the Rates tab (the Default row).</div>';
+  else {
+    h += '<div class="sub">For special dates (holidays, weekends, last-minute deals). These replace the usual rate on those nights. Leave a box empty to use the usual rate again.</div>';
+    h += '<div class="field"><label for="r-from">From night</label><input id="r-from" type="date" data-f="from" value="' + esc(f.from) + '"></div>';
+    h += '<div class="field"><label for="r-to">To night (same date for one night)</label><input id="r-to" type="date" data-f="to" value="' + esc(f.to) + '"></div>';
+  }
   h += '<div class="field"><label for="r-ab">Airbnb price per night (\u20b1)</label><input id="r-ab" inputmode="decimal" data-f="ab" value="' + esc(f.ab) + '" placeholder="e.g. 4500"></div>';
   h += '<div class="field"><label for="r-bc">Booking.com price per night (\u20b1)</label><input id="r-bc" inputmode="decimal" data-f="bc" value="' + esc(f.bc) + '" placeholder="e.g. 5000"></div>';
   if (F.err) h += '<div class="err">' + esc(F.err) + '</div>';
@@ -639,6 +646,7 @@ function ratesFormHtml() {
 }
 function saveRates() {
   var F = state.form, f = F.f, num = function (v) { var x = parseFloat(String(v || '').replace(/[^0-9.]/g, '')); return x > 0 ? x : 0; };
+  if (F.usual) return saveUsual();
   var to = f.to || f.from;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(f.from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) { F.err = 'Choose the dates.'; render(); return; }
   if (to < f.from) { F.err = 'The end date is before the start date.'; render(); return; }
@@ -655,6 +663,23 @@ function saveRates() {
     .then(function (j) {
       if (j && j.ok) { toast(j.message || 'Rates saved.'); return; }
       for (var x in old) { if (old[x]) state.rates[x] = old[x]; else delete state.rates[x]; } render();
+      toast('Not saved: ' + ((j && (j.error || j.reason)) || 'please try again.'));
+    });
+}
+function saveUsual() {
+  var F = state.form, f = F.f, num = function (v) { var x = parseFloat(String(v || '').replace(/[^0-9.]/g, '')); return x > 0 ? x : 0; };
+  var ab = num(f.ab), bc = num(f.bc);
+  if (!ab && !bc) { F.err = 'Type at least one rate.'; render(); return; }
+  if ((ab && (ab < 300 || ab > 150000)) || (bc && (bc < 300 || bc > 150000))) { F.err = 'A rate looks wrong. Type the price for one night, e.g. 4500.'; render(); return; }
+  var old = state.rates['default']; state.rates['default'] = { ab: ab, bc: bc }; state.form = null; render();
+  if (!LIVE) { toast('Usual rates set.'); return; }
+  toast('Saving usual rates\u2026');
+  fetch(ACT_URL + '?' + new URLSearchParams({ action: 'set_rates', from: 'default', to: 'default', ab: ab ? String(ab) : '', bc: bc ? String(bc) : '', i: INIT }).toString(), { cache: 'no-store' })
+    .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The server sent something unexpected (' + r.status + ').' }; }); })
+    .catch(function () { return { ok: false, error: 'Could not reach the server.' }; })
+    .then(function (j) {
+      if (j && j.ok) { toast(j.message || 'Usual rates saved.'); return; }
+      if (old) state.rates['default'] = old; else delete state.rates['default']; render();
       toast('Not saved: ' + ((j && (j.error || j.reason)) || 'please try again.'));
     });
 }
@@ -827,7 +852,7 @@ function render() {
 }
 /* Live mode rule: a button is shown only if it really saves or works. Anything not on this list is removed, so there is never a "view-only" dead end. */
 var LIVE_ACTS = { 'reset-api': 1, 'save-api': 1, 'cal-prev': 1, 'cal-next': 1, 'inc-prev': 1, 'inc-next': 1, 'open-calc': 1, 'calc-back': 1, 'open-bcom': 1, 'close-form': 1, 'shot': 1,
-  'save-done': 1, 'save-reimb': 1, 'exp-paid': 1, 'add-exp': 1, 'manual': 1, 'save-exp': 1, 'rate-ch': 1, 'open-rates': 1, 'save-rates': 1 };
+  'save-done': 1, 'save-reimb': 1, 'exp-paid': 1, 'add-exp': 1, 'manual': 1, 'save-exp': 1, 'rate-ch': 1, 'open-rates': 1, 'open-usual': 1, 'save-rates': 1 };
 function pruneDead() {
   var els = document.querySelectorAll('[data-act],[data-undo]');
   for (var i = 0; i < els.length; i++) { var a = els[i].getAttribute('data-act'); if (els[i].hasAttribute('data-undo') || !LIVE_ACTS[a]) els[i].remove(); }
@@ -1101,6 +1126,7 @@ document.addEventListener('click', function (ev) {
   }
   if (d.act === 'rate-ch') { state.rateCh = d.ch === 'bc' ? 'bc' : 'ab'; render(); return; }
   if (d.act === 'open-rates') { if (state.calSel) { openRates(state.calSel); render(); } return; }
+  if (d.act === 'open-usual') { openUsual(); render(); return; }
   if (d.act === 'save-rates') { saveRates(); return; }
   if (d.act === 'save-done') { saveDone(); return; }
   if (d.act === 'save-reimb') {
