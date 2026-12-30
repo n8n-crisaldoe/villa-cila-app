@@ -109,6 +109,14 @@ h2 { font-family: var(--font-head); font-size: 15px; letter-spacing: 0.01em; col
 .cal-day.sel, .cal-day.sel.ab, .cal-day.sel.bc, .cal-day.sel.need, .cal-day.sel.both { background: var(--accent); color: var(--accent-ink); }
 .cal-day:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .cal-dot { display: flex; gap: 2px; height: 5px; }
+.cal-day { min-height: 46px; }
+.cal-pr { font-size: 9.5px; font-weight: 600; line-height: 1; color: var(--ink-2); letter-spacing: -.2px; }
+.cal-pr.set { color: var(--ink); }
+.cal-day.sel .cal-pr { color: var(--accent-ink); }
+.cal-day.open { box-shadow: inset 0 0 0 2px var(--bad); }
+.rate-tg { display: flex; gap: 6px; align-items: center; margin: 0 0 8px; font-size: 12.5px; color: var(--ink-2); flex-wrap: wrap; }
+.rate-tg button { border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 999px; padding: 4px 10px; font-size: 12.5px; font-weight: 600; }
+.rate-tg button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .cal-dot i { width: 5px; height: 5px; border-radius: 50%; background: var(--bad); }
 .cal-dot i.bc { background: #2f5bd0; } .cal-dot i.ab { background: #d94a58; } .cal-dot i.need { background: var(--warn); }
 .cal-day.sel .cal-dot i { background: var(--accent-ink); }
@@ -271,7 +279,7 @@ var TODAY = LIVE ? manilaISO() : '2026-12-16';
 var TOT = { received: 14615, expected: 40014, petty: { left: 2840, of: 3500, note: 'released to Dexter on Dec 9' } };
 /* ---- sample data (drawn from the real sheets; the live app reads them through n8n) ---- */
 var state = {
-  tab: 'today', filter: 'upcoming', open: {}, activity: [], form: null, nextExp: 96, nextTask: 20, calM: +TODAY.slice(0, 4) * 12 + (+TODAY.slice(5, 7) - 1), calSel: null, loading: false, loadErr: '',
+  tab: 'today', filter: 'upcoming', open: {}, activity: [], form: null, nextExp: 96, nextTask: 20, calM: +TODAY.slice(0, 4) * 12 + (+TODAY.slice(5, 7) - 1), calSel: null, rates: {}, rateCh: 'ab', loading: false, loadErr: '',
   bookings: [
     { id: 'BK-0023', ch: 'Airbnb', guest: 'Justin Victoria', type: 'Villa', inD: 'Dec 16', outD: 'Dec 22', nights: 6, guests: '2 guests', gross: 29490, net: 29490, status: 'Pending', credit: 'Dec 17', when: 'Arrives today' },
     { id: 'BK-0034', ch: 'Booking.com', guest: 'Booking.com guest 6216634999', type: '', inD: 'Dec 17', outD: '', nights: 0, guests: '', gross: 0, net: 0, status: 'Pending', credit: '', when: 'Tomorrow', needs: true },
@@ -381,7 +389,7 @@ function loadLive(silent) {
       state.loading = false;
       if (!j || !j.ok) { if (silent) return; state.loadErr = (j && j.error) || 'Could not load your data.'; setBanner('Could not load your data.'); render(); return; }
       state.loadErr = '';
-      state.bookings = j.bookings; state.expenses = j.expenses.map(function (e) { e.ask = false; return e; });
+      state.rates = j.rates || {}; state.bookings = j.bookings; state.expenses = j.expenses.map(function (e) { e.ask = false; return e; });
       state.tasks = j.tasks.map(function (t) { t.tone = toneFor(t.iso, t.urgent); t.due = dueText(t.iso); t.done = false; return t; });
       TOT = { received: j.totals.received, expected: monthExpected(), petty: null };
       setBanner('Live data from your sheets. Changes you make here are saved to your sheet.');
@@ -526,7 +534,7 @@ function today() {
   h += '<section><h2 class="hot">Needs attention</h2><div class="stack">' + (urgent.length ? urgent.map(taskRow).join('') : '<div class="card empty">Nothing is overdue.</div>') + '</div></section>';
   var ask = state.expenses.filter(function (e) { return e.ask; });
   if (ask.length) h += '<section><h2 class="hot">Waiting for your answer</h2><div class="stack">' + ask.map(expenseRow).join('') + '</div></section>';
-  h += '<section><div class="sech"><h2>Booking calendar</h2></div>' + miniCal() + '</section>';
+  h += emptyBox() + '<section><div class="sech"><h2>Booking calendar</h2></div>' + miniCal() + '</section>';
   var recent = live.filter(function (b) { return b.status !== 'Cancelled' && bkIn(b) > TODAY; }).slice().sort(byDate).slice(0, 4);
   h += '<section><div class="card"><div class="sech"><h2>Upcoming bookings</h2><a class="more" href="#bookings">View all →</a></div>' + recent.map(function (b) {
     var tone = b.needs ? 't-amber' : b.ch === 'Airbnb' ? 't-rose' : 't-blue', pill = b.needs ? '<span class="pill warn">Needs details</span>' : b.status === 'Paid' ? '<span class="pill ok">Paid</span>' : '<span class="pill mute">Pending</span>';
@@ -560,26 +568,95 @@ function dayInfo(k) {
   });
   return info;
 }
+function kfmt(v) { return v >= 1000 ? (Math.round(v / 100) / 10).toString().replace(/\.0$/, '') + 'k' : String(Math.round(v)); }
+function perNight(b) { return b.gross && b.nights ? b.gross / b.nights : 0; }
+function netNight(b) { return b.net && b.nights ? b.net / b.nights : 0; }
+function rateFor(k) { return (state.rates || {})[k] || null; }
+function isoPlus(k, n) { var d = new Date(k + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+/* nights with no booking, from tonight up to `days` ahead */
+function emptyNights(days) {
+  var out = [];
+  for (var i = 0; i < days; i++) {
+    var k = isoPlus(TODAY, i), inf = dayInfo(k);
+    if (!inf.stay.concat(inf.arr).some(function (b) { return b.status !== 'Cancelled'; })) out.push(k);
+  }
+  return out;
+}
+function nightRuns(list) {
+  var out = [], s0 = null, p0 = null;
+  list.forEach(function (k) { if (s0 && isoPlus(p0, 1) === k) { p0 = k; return; } if (s0) out.push([s0, p0]); s0 = p0 = k; });
+  if (s0) out.push([s0, p0]);
+  return out.map(function (r) { var n = daysTo(r[1]) - daysTo(r[0]) + 1; return (r[0] === r[1] ? fmtDate(r[0]) : fmtDate(r[0]) + ' – ' + fmtDate(r[1])) + ' (' + n + (n === 1 ? ' night' : ' nights') + ')'; });
+}
+function emptyBox() {
+  var e = emptyNights(14); if (!e.length) return '';
+  var soon = e.filter(function (k) { return daysTo(k) < 7; }), later = e.filter(function (k) { return daysTo(k) >= 7; });
+  var h = '<section><h2 class="hot">Empty nights: no booking yet</h2><div class="card">';
+  if (soon.length) h += '<div class="title" style="color:var(--bad)">Next 7 days: ' + soon.length + ' open</div><div class="sub">' + nightRuns(soon).join('<br>') + '</div>';
+  if (later.length) h += '<div class="title" style="margin-top:' + (soon.length ? '10px' : '0') + '">In 1–2 weeks: ' + later.length + ' open</div><div class="sub">' + nightRuns(later).join('<br>') + '</div>';
+  return h + '<div class="sub" style="margin-top:8px">Red-outlined days in the calendar are open in the next 7 days. Tap one to see or set your rates.</div></div></section>';
+}
 function miniCal() {
   var y = Math.floor(state.calM / 12), m = state.calM % 12, first = new Date(Date.UTC(y, m, 1)), lead = first.getUTCDay(), days = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
-  var todayK = TODAY, h = '<div class="cal"><div class="cal-top"><button class="cal-nav" data-act="cal-prev" aria-label="Previous month">‹</button><b>' + MFULL[m] + ' ' + y + '</b><button class="cal-nav" data-act="cal-next" aria-label="Next month">›</button></div><div class="cal-grid">';
+  var todayK = TODAY, h = '<div class="cal"><div class="rate-tg">Prices on free days:<button data-act="rate-ch" data-ch="ab" class="' + (state.rateCh === 'ab' ? 'on' : '') + '">Airbnb</button><button data-act="rate-ch" data-ch="bc" class="' + (state.rateCh === 'bc' ? 'on' : '') + '">Booking.com</button></div><div class="cal-top"><button class="cal-nav" data-act="cal-prev" aria-label="Previous month">‹</button><b>' + MFULL[m] + ' ' + y + '</b><button class="cal-nav" data-act="cal-next" aria-label="Next month">›</button></div><div class="cal-grid">';
   ['S','M','T','W','T','F','S'].forEach(function (d) { h += '<div class="cal-dow">' + d + '</div>'; });
   for (var i = 0; i < lead; i++) h += '<div></div>';
   for (var d = 1; d <= days; d++) {
     var k = y + '-' + String(m + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0'), inf = dayInfo(k), cov = inf.stay.concat(inf.arr), kinds = {}; cov.forEach(function (b) { kinds[b.needs ? 'need' : b.ch === 'Airbnb' ? 'ab' : 'bc'] = 1; }); var kk = Object.keys(kinds), busy = kk.length, cls = kk.length > 1 ? (kinds.need ? 'need' : 'both') : (kk[0] || '');
     var dots = inf.arr.concat(inf.dep).slice(0, 3).map(function (b) { return '<i class="' + (b.needs ? 'need' : b.ch === 'Airbnb' ? 'ab' : 'bc') + '"></i>'; }).join('');
-    h += '<button class="cal-day ' + cls + (k === todayK ? ' today' : '') + (k === state.calSel ? ' sel' : '') + '" data-calday="' + k + '" aria-label="' + MN[m] + ' ' + d + (busy ? ', booked' : '') + '"><span>' + d + '</span><span class="cal-dot">' + dots + '</span></button>';
+    var live1 = cov.filter(function (b) { return b.status !== 'Cancelled'; }), pr = '', dd = daysTo(k);
+    if (live1.length) { var pn = perNight(live1[0]); pr = pn ? '<span class="cal-pr set">' + kfmt(pn) + '</span>' : ''; }
+    else { var rt = rateFor(k), rv = rt ? rt[state.rateCh] : 0; pr = rv ? '<span class="cal-pr">' + kfmt(rv) + '</span>' : ''; }
+    var open = !live1.length && dd >= 0 && dd < 7;
+    h += '<button class="cal-day ' + cls + (open ? ' open' : '') + (k === todayK ? ' today' : '') + (k === state.calSel ? ' sel' : '') + '" data-calday="' + k + '" aria-label="' + MN[m] + ' ' + d + (busy ? ', booked' : open ? ', no booking yet' : '') + '"><span>' + d + '</span>' + pr + '<span class="cal-dot">' + dots + '</span></button>';
   }
-  h += '</div><div class="cal-leg"><span><i class="blk" style="background:#e0475a"></i>Airbnb</span><span><i class="blk" style="background:#2f6bf0"></i>Booking.com</span><span><i class="blk" style="background:var(--warn)"></i>Needs details</span></div></div>';
+  h += '</div><div class="cal-leg"><span><i class="blk" style="background:#e0475a"></i>Airbnb</span><span><i class="blk" style="background:#2f6bf0"></i>Booking.com</span><span><i class="blk" style="background:var(--warn)"></i>Needs details</span><span><i class="blk" style="background:transparent;box-shadow:inset 0 0 0 2px var(--bad)"></i>Empty in next 7 days</span></div><div class="sub" style="margin-top:4px">Small number = price per night (4.5k = ₱4,500). Booked days show what the guest pays; free days show your rate.</div></div>';
   var sk = state.calSel; if (!sk) return h + '<div class="sub" style="margin:8px 2px 0">Tap a day to see who arrives, leaves or stays. Tap it again to close.</div>';
   var inf = dayInfo(sk), mm = +sk.slice(5, 7) - 1, label = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][new Date(sk + 'T00:00:00Z').getUTCDay()] + ', ' + MN[mm] + ' ' + (+sk.slice(8, 10)) + ', ' + sk.slice(0, 4);
   var rows = [];
   inf.arr.forEach(function (b) { rows.push(['Arrives', b]); }); inf.dep.forEach(function (b) { rows.push(['Leaves', b]); }); inf.stay.forEach(function (b) { rows.push(['Staying that night', b]); });
   h += '<section style="margin-top:14px"><h2>' + label + (sk === todayK ? ' · today' : '') + ' <span class="sub" style="font-weight:400">(tap the day again to close)</span></h2><div class="stack">' + (rows.length ? rows.map(function (r) {
     var b = r[1], p = r[0] === 'Arrives' ? 'ok' : r[0] === 'Leaves' ? 'warn' : 'mute';
-    return '<div class="card"><div class="row"><div class="grow"><div class="title">' + esc(b.guest) + '</div><div class="sub"><span class="chan ' + (b.ch === 'Airbnb' ? 'ab' : 'bc') + '">' + b.ch.toUpperCase() + '</span> ' + (b.type || 'Room not set') + ' · ' + b.inD + (b.outD ? ' → ' + b.outD : '') + '</div></div><span class="pill ' + p + '">' + r[0] + '</span></div></div>';
-  }).join('') : '<div class="card empty">No bookings on this day. The villa is free.</div>') + '</div></section>';
+    return '<div class="card"><div class="row"><div class="grow"><div class="title">' + esc(b.guest) + '</div><div class="sub"><span class="chan ' + (b.ch === 'Airbnb' ? 'ab' : 'bc') + '">' + b.ch.toUpperCase() + '</span> ' + (b.type || 'Room not set') + ' · ' + b.inD + (b.outD ? ' → ' + b.outD : '') + '</div>' + (perNight(b) ? '<div class="sub" style="margin-top:4px">' + peso(perNight(b)) + ' a night (guest paid)' + (netNight(b) ? ' · ' + peso(netNight(b)) + ' a night you keep' : '') + '</div>' : '') + '</div><span class="pill ' + p + '">' + r[0] + '</span></div></div>';
+  }).join('') : '<div class="card empty">No bookings on this day. The villa is free.</div>') + rateCard(sk) + '</div></section>';
   return h;
+}
+function rateCard(k) {
+  var r = rateFor(k);
+  return '<div class="card"><div class="row"><div class="grow"><div class="title">Your rates for this night</div><div class="sub">Airbnb ' + (r && r.ab ? peso(r.ab) : 'not set') + ' \u00b7 Booking.com ' + (r && r.bc ? peso(r.bc) : 'not set') + '</div></div><button class="btn" data-act="open-rates">Set rates</button></div></div>';
+}
+function openRates(k) { var r = rateFor(k) || {}; state.form = { kind: 'rates', busy: false, err: '', src: {}, f: { from: k, to: k, ab: r.ab ? String(r.ab) : '', bc: r.bc ? String(r.bc) : '' } }; }
+function ratesFormHtml() {
+  var F = state.form, f = F.f, h = '<div class="fsheet" data-bg><div class="panel" role="dialog" aria-label="Set rates">' + ptop('Set your nightly rates');
+  h += '<div class="sub">Saved in the Rates tab of your sheet. Choose one night or a range. Leave a box empty to clear that rate.</div>';
+  h += '<div class="field"><label for="r-from">From night</label><input id="r-from" type="date" data-f="from" value="' + esc(f.from) + '"></div>';
+  h += '<div class="field"><label for="r-to">To night (same date for one night)</label><input id="r-to" type="date" data-f="to" value="' + esc(f.to) + '"></div>';
+  h += '<div class="field"><label for="r-ab">Airbnb price per night (\u20b1)</label><input id="r-ab" inputmode="decimal" data-f="ab" value="' + esc(f.ab) + '" placeholder="e.g. 4500"></div>';
+  h += '<div class="field"><label for="r-bc">Booking.com price per night (\u20b1)</label><input id="r-bc" inputmode="decimal" data-f="bc" value="' + esc(f.bc) + '" placeholder="e.g. 5000"></div>';
+  if (F.err) h += '<div class="err">' + esc(F.err) + '</div>';
+  h += '<div class="actions"><button class="btn primary" data-act="save-rates">Save rates</button><button class="btn quiet" data-act="close-form">Cancel</button></div>';
+  return h + '</div></div>';
+}
+function saveRates() {
+  var F = state.form, f = F.f, num = function (v) { var x = parseFloat(String(v || '').replace(/[^0-9.]/g, '')); return x > 0 ? x : 0; };
+  var to = f.to || f.from;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(f.from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) { F.err = 'Choose the dates.'; render(); return; }
+  if (to < f.from) { F.err = 'The end date is before the start date.'; render(); return; }
+  var ab = num(f.ab), bc = num(f.bc);
+  if ((ab && (ab < 300 || ab > 150000)) || (bc && (bc < 300 || bc > 150000))) { F.err = 'A rate looks wrong. Type the price for one night, e.g. 4500.'; render(); return; }
+  var old = {}, k = f.from, n = 0;
+  while (k <= to && n < 120) { old[k] = state.rates[k]; if (ab || bc) state.rates[k] = { ab: ab, bc: bc }; else delete state.rates[k]; k = isoPlus(k, 1); n++; }
+  state.form = null; render();
+  if (!LIVE) { toast('Rates set for ' + n + (n === 1 ? ' night.' : ' nights.')); return; }
+  toast('Saving rates\u2026');
+  fetch(ACT_URL + '?' + new URLSearchParams({ action: 'set_rates', from: f.from, to: to, ab: ab ? String(ab) : '', bc: bc ? String(bc) : '', i: INIT }).toString(), { cache: 'no-store' })
+    .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The server sent something unexpected (' + r.status + ').' }; }); })
+    .catch(function () { return { ok: false, error: 'Could not reach the server.' }; })
+    .then(function (j) {
+      if (j && j.ok) { toast(j.message || 'Rates saved.'); return; }
+      for (var x in old) { if (old[x]) state.rates[x] = old[x]; else delete state.rates[x]; } render();
+      toast('Not saved: ' + ((j && (j.error || j.reason)) || 'please try again.'));
+    });
 }
 function shotButton() { return '<section><button class="btn primary" style="width:100%;padding:12px" data-act="shot">Send screenshots: add or update bookings</button><div class="sub" style="margin:6px 2px 0">You can pick several at once. Each one is matched by its reservation number.</div></section>'; }
 function calcButton() { return '<section><button class="btn" style="width:100%;padding:12px" data-act="open-calc">Fee calculator: what Booking.com and Airbnb keep</button></section>'; }
@@ -750,7 +827,7 @@ function render() {
 }
 /* Live mode rule: a button is shown only if it really saves or works. Anything not on this list is removed, so there is never a "view-only" dead end. */
 var LIVE_ACTS = { 'reset-api': 1, 'save-api': 1, 'cal-prev': 1, 'cal-next': 1, 'inc-prev': 1, 'inc-next': 1, 'open-calc': 1, 'calc-back': 1, 'open-bcom': 1, 'close-form': 1, 'shot': 1,
-  'save-done': 1, 'save-reimb': 1, 'exp-paid': 1, 'add-exp': 1, 'manual': 1, 'save-exp': 1 };
+  'save-done': 1, 'save-reimb': 1, 'exp-paid': 1, 'add-exp': 1, 'manual': 1, 'save-exp': 1, 'rate-ch': 1, 'open-rates': 1, 'save-rates': 1 };
 function pruneDead() {
   var els = document.querySelectorAll('[data-act],[data-undo]');
   for (var i = 0; i < els.length; i++) { var a = els[i].getAttribute('data-act'); if (els[i].hasAttribute('data-undo') || !LIVE_ACTS[a]) els[i].remove(); }
@@ -879,6 +956,7 @@ function formHtml() {
   var F = state.form; if (!F) return '';
   if (F.kind === 'done') return doneFormHtml();
   if (F.kind === 'reimb') return reimbFormHtml();
+  if (F.kind === 'rates') return ratesFormHtml();
   if (F.kind === 'task') return taskFormHtml();
   var h = '<div class="fsheet" data-bg><div class="panel" role="dialog" aria-label="Add expense">';
   if (F.step === 'upload') {
@@ -1021,6 +1099,9 @@ document.addEventListener('click', function (ev) {
     if (d.act === 'save-exp') { saveExpLive(); return; }
     if ((d.act && !LIVE_ACTS[d.act]) || d.undo !== undefined) { render(); return; }
   }
+  if (d.act === 'rate-ch') { state.rateCh = d.ch === 'bc' ? 'bc' : 'ab'; render(); return; }
+  if (d.act === 'open-rates') { if (state.calSel) { openRates(state.calSel); render(); } return; }
+  if (d.act === 'save-rates') { saveRates(); return; }
   if (d.act === 'save-done') { saveDone(); return; }
   if (d.act === 'save-reimb') {
     var rid = state.form.id, rx = byId(state.expenses, rid), oldSt = rx ? rx.st : null;
