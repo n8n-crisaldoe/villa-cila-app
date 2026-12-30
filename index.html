@@ -116,6 +116,8 @@ h2 { font-family: var(--font-head); font-size: 15px; letter-spacing: 0.01em; col
 .cal-day.sel .cal-pr.ab, .cal-day.sel .cal-pr.bc { color: var(--accent-ink); }
 .cal-day.sel .cal-pr { color: var(--accent-ink); }
 .cal-day.open { box-shadow: inset 0 0 0 2px var(--bad); }
+.cal-day.ext { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--ink-2) 18%, var(--surface)), color-mix(in srgb, var(--ink-2) 18%, var(--surface)) 4px, var(--surface) 4px, var(--surface) 8px); }
+.cal-day.partopen { box-shadow: inset 0 0 0 2px #d9822b; }
 .rate-tg { display: flex; gap: 6px; align-items: center; margin: 0 0 8px; font-size: 12.5px; color: var(--ink-2); flex-wrap: wrap; }
 .rate-tg button { border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 999px; padding: 4px 10px; font-size: 12.5px; font-weight: 600; }
 .rate-tg button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
@@ -391,7 +393,7 @@ function loadLive(silent) {
       state.loading = false;
       if (!j || !j.ok) { if (silent) return; state.loadErr = (j && j.error) || 'Could not load your data.'; setBanner('Could not load your data.'); render(); return; }
       state.loadErr = '';
-      state.rates = j.rates || {}; state.bookings = j.bookings; state.expenses = j.expenses.map(function (e) { e.ask = false; return e; });
+      state.rates = j.rates || {}; state.cal = j.cal || []; state.calErr = j.calErr || []; state.bookings = j.bookings; state.expenses = j.expenses.map(function (e) { e.ask = false; return e; });
       state.tasks = j.tasks.map(function (t) { t.tone = toneFor(t.iso, t.urgent); t.due = dueText(t.iso); t.done = false; return t; });
       TOT = { received: j.totals.received, expected: monthExpected(), petty: null };
       setBanner('Live data from your sheets. Changes you make here are saved to your sheet.');
@@ -575,15 +577,18 @@ function perNight(b) { return b.gross && b.nights ? b.gross / b.nights : 0; }
 function netNight(b) { return b.net && b.nights ? b.net / b.nights : 0; }
 function rateFor(k) { var R = state.rates || {}; return R[k] ? R[k] : R['default'] ? { ab: R['default'].ab, bc: R['default'].bc, usual: true } : null; }
 function isoPlus(k, n) { var d = new Date(k + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
-/* nights with no booking, from tonight up to `days` ahead */
-function emptyNights(days) {
-  var out = [];
-  for (var i = 0; i < days; i++) {
-    var k = isoPlus(TODAY, i), inf = dayInfo(k);
-    if (!inf.stay.concat(inf.arr).some(function (b) { return b.status !== 'Cancelled'; })) out.push(k);
-  }
-  return out;
+/* The 2BR Villa = Standard Queen + Deluxe Queen. Uses the sheet AND the Airbnb / Booking.com calendars (iCal). */
+function unitOf(t) { return /deluxe/i.test(t || '') ? 'dlx' : /standard/i.test(t || '') ? 'std' : 'villa'; }
+var UNITN = { villa: 'Villa', std: 'Standard Queen', dlx: 'Deluxe Queen' };
+function nightState(k) {
+  var inf = dayInfo(k), sb = inf.stay.concat(inf.arr).filter(function (b) { return b.status !== 'Cancelled'; });
+  var cb = (state.cal || []).filter(function (c) { return k >= c.i && k < c.o; }), t = { villa: 0, std: 0, dlx: 0 };
+  sb.forEach(function (b) { t[unitOf(b.type)] = 1; }); cb.forEach(function (c) { t[c.u] = 1; });
+  var ext = cb.filter(function (c) { return !sb.some(function (b) { var u = unitOf(b.type); return c.u === 'villa' || u === c.u || u === 'villa'; }); });
+  return { st: t.villa || (t.std && t.dlx) ? 'full' : t.std || t.dlx ? 'part' : 'empty', ext: ext, sheet: sb };
 }
+function nightsWhere(days, want) { var out = []; for (var i = 0; i < days; i++) { var k = isoPlus(TODAY, i); if (nightState(k).st === want) out.push(k); } return out; }
+function emptyNights(days) { return nightsWhere(days, 'empty'); }
 function nightRuns(list) {
   var out = [], s0 = null, p0 = null;
   list.forEach(function (k) { if (s0 && isoPlus(p0, 1) === k) { p0 = k; return; } if (s0) out.push([s0, p0]); s0 = p0 = k; });
@@ -591,12 +596,18 @@ function nightRuns(list) {
   return out.map(function (r) { var n = daysTo(r[1]) - daysTo(r[0]) + 1; return (r[0] === r[1] ? fmtDate(r[0]) : fmtDate(r[0]) + ' – ' + fmtDate(r[1])) + ' (' + n + (n === 1 ? ' night' : ' nights') + ')'; });
 }
 function emptyBox() {
-  var e = emptyNights(14); if (!e.length) return '';
+  var e = emptyNights(14), part = nightsWhere(14, 'part'), miss = {};
+  for (var i = 0; i < 30; i++) { var k = isoPlus(TODAY, i); nightState(k).ext.forEach(function (c) { var key = c.site + ' ' + UNITN[c.u]; (miss[key] = miss[key] || []); if (miss[key].indexOf(k) < 0) miss[key].push(k); }); }
+  var mk = Object.keys(miss), bad = (state.calErr || []).length;
+  if (!e.length && !part.length && !mk.length && !bad) return '';
   var soon = e.filter(function (k) { return daysTo(k) < 7; }), later = e.filter(function (k) { return daysTo(k) >= 7; });
-  var h = '<section><h2 class="hot">Empty nights: no booking yet</h2><div class="card">';
-  if (soon.length) h += '<div class="title" style="color:var(--bad)">Next 7 days: ' + soon.length + ' open</div><div class="sub">' + nightRuns(soon).join('<br>') + '</div>';
-  if (later.length) h += '<div class="title" style="margin-top:' + (soon.length ? '10px' : '0') + '">In 1–2 weeks: ' + later.length + ' open</div><div class="sub">' + nightRuns(later).join('<br>') + '</div>';
-  return h + '<div class="sub" style="margin-top:8px">Red-outlined days in the calendar are open in the next 7 days. Tap one to see or set your rates.</div></div></section>';
+  var h = '<section><h2 class="hot">Empty nights: no booking yet</h2><div class="card">', gap = '';
+  if (soon.length) { h += '<div class="title" style="color:var(--bad)">Whole villa empty, next 7 days: ' + soon.length + '</div><div class="sub">' + nightRuns(soon).join('<br>') + '</div>'; gap = 'margin-top:10px'; }
+  if (later.length) { h += '<div class="title" style="' + gap + '">Whole villa empty, in 1–2 weeks: ' + later.length + '</div><div class="sub">' + nightRuns(later).join('<br>') + '</div>'; gap = 'margin-top:10px'; }
+  if (part.length) { h += '<div class="title" style="color:#b8681c;' + gap + '">One room still open: ' + part.length + '</div><div class="sub">' + nightRuns(part).join('<br>') + '</div>'; gap = 'margin-top:10px'; }
+  if (mk.length) { h += '<div class="title" style="' + gap + '">Taken on a calendar but not in your sheet</div><div class="sub">' + mk.map(function (key) { return esc(key) + ': ' + nightRuns(miss[key].sort()).join(', '); }).join('<br>') + '<br>Add the booking, or ignore it if you blocked those dates.</div>'; gap = 'margin-top:10px'; }
+  if (bad) h += '<div class="sub" style="color:var(--bad);' + gap + '">Could not read: ' + esc(state.calErr.join(', ')) + '.</div>';
+  return h + '<div class="sub" style="margin-top:8px">Checked against your sheet and the Airbnb and Booking.com calendars.</div></div></section>';
 }
 function miniCal() {
   var y = Math.floor(state.calM / 12), m = state.calM % 12, first = new Date(Date.UTC(y, m, 1)), lead = first.getUTCDay(), days = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
@@ -606,13 +617,13 @@ function miniCal() {
   for (var d = 1; d <= days; d++) {
     var k = y + '-' + String(m + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0'), inf = dayInfo(k), cov = inf.stay.concat(inf.arr), kinds = {}; cov.forEach(function (b) { kinds[b.needs ? 'need' : b.ch === 'Airbnb' ? 'ab' : 'bc'] = 1; }); var kk = Object.keys(kinds), busy = kk.length, cls = kk.length > 1 ? (kinds.need ? 'need' : 'both') : (kk[0] || '');
     var dots = inf.arr.concat(inf.dep).slice(0, 3).map(function (b) { return '<i class="' + (b.needs ? 'need' : b.ch === 'Airbnb' ? 'ab' : 'bc') + '"></i>'; }).join('');
-    var live1 = cov.filter(function (b) { return b.status !== 'Cancelled'; }), pr = '', dd = daysTo(k);
+    var live1 = cov.filter(function (b) { return b.status !== 'Cancelled'; }), pr = '', dd = daysTo(k), ns = nightState(k);
     if (live1.length) { var pn = perNight(live1[0]); pr = pn ? '<span class="cal-pr set">' + kfmt(pn) + '</span>' : ''; }
-    else { var rt = rateFor(k); pr = rt ? (rt.ab ? '<span class="cal-pr ab">' + kfmt(rt.ab) + '</span>' : '') + (rt.bc ? '<span class="cal-pr bc">' + kfmt(rt.bc) + '</span>' : '') : ''; }
-    var open = !live1.length && dd >= 0 && dd < 7;
-    h += '<button class="cal-day ' + cls + (open ? ' open' : '') + (k === todayK ? ' today' : '') + (k === state.calSel ? ' sel' : '') + '" data-calday="' + k + '" aria-label="' + MN[m] + ' ' + d + (busy ? ', booked' : open ? ', no booking yet' : '') + '"><span>' + d + '</span>' + pr + '<span class="cal-dot">' + dots + '</span></button>';
+    else if (ns.st !== 'full') { var rt = rateFor(k); pr = rt ? (rt.ab ? '<span class="cal-pr ab">' + kfmt(rt.ab) + '</span>' : '') + (rt.bc ? '<span class="cal-pr bc">' + kfmt(rt.bc) + '</span>' : '') : ''; }
+    var open = ns.st === 'empty' && dd >= 0 && dd < 7, popen = ns.st === 'part' && dd >= 0 && dd < 7, ext = !live1.length && ns.ext.length;
+    h += '<button class="cal-day ' + cls + (ext ? ' ext' : '') + (open ? ' open' : popen ? ' partopen' : '') + (k === todayK ? ' today' : '') + (k === state.calSel ? ' sel' : '') + '" data-calday="' + k + '" aria-label="' + MN[m] + ' ' + d + (busy ? ', booked' : ext ? ', taken on ' + ns.ext[0].site : open ? ', no booking yet' : '') + '"><span>' + d + '</span>' + pr + '<span class="cal-dot">' + dots + '</span></button>';
   }
-  h += '</div><div class="cal-leg"><span><i class="blk" style="background:#e0475a"></i>Airbnb</span><span><i class="blk" style="background:#2f6bf0"></i>Booking.com</span><span><i class="blk" style="background:var(--warn)"></i>Needs details</span><span><i class="blk" style="background:transparent;box-shadow:inset 0 0 0 2px var(--bad)"></i>Empty in next 7 days</span></div><div class="sub" style="margin-top:4px">Small number = price per night (4.5k = ₱4,500). Booked days show what the guest pays. Free days show your rates: <b style="color:#c23a4b">red = Airbnb</b>, <b style="color:#2456c4">blue = Booking.com</b>.</div></div>';
+  h += '</div><div class="cal-leg"><span><i class="blk" style="background:#e0475a"></i>Airbnb</span><span><i class="blk" style="background:#2f6bf0"></i>Booking.com</span><span><i class="blk" style="background:var(--warn)"></i>Needs details</span><span><i class="blk" style="background:transparent;box-shadow:inset 0 0 0 2px var(--bad)"></i>Empty in next 7 days</span><span><i class="blk" style="background:transparent;box-shadow:inset 0 0 0 2px #d9822b"></i>One room open</span><span><i class="blk" style="background:repeating-linear-gradient(135deg,#bbb,#bbb 3px,#fff 3px,#fff 6px)"></i>Taken on Airbnb/Booking.com, not in sheet</span></div><div class="sub" style="margin-top:4px">Small number = price per night (4.5k = ₱4,500). Booked days show what the guest pays. Free days show your rates: <b style="color:#c23a4b">red = Airbnb</b>, <b style="color:#2456c4">blue = Booking.com</b>.</div></div>';
   var sk = state.calSel; if (!sk) return h + '<div class="sub" style="margin:8px 2px 0">Tap a day to see who arrives, leaves or stays. Tap it again to close.</div>';
   var inf = dayInfo(sk), mm = +sk.slice(5, 7) - 1, label = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][new Date(sk + 'T00:00:00Z').getUTCDay()] + ', ' + MN[mm] + ' ' + (+sk.slice(8, 10)) + ', ' + sk.slice(0, 4);
   var rows = [];
@@ -620,7 +631,7 @@ function miniCal() {
   h += '<section style="margin-top:14px"><h2>' + label + (sk === todayK ? ' · today' : '') + ' <span class="sub" style="font-weight:400">(tap the day again to close)</span></h2><div class="stack">' + (rows.length ? rows.map(function (r) {
     var b = r[1], p = r[0] === 'Arrives' ? 'ok' : r[0] === 'Leaves' ? 'warn' : 'mute';
     return '<div class="card"><div class="row"><div class="grow"><div class="title">' + esc(b.guest) + '</div><div class="sub"><span class="chan ' + (b.ch === 'Airbnb' ? 'ab' : 'bc') + '">' + b.ch.toUpperCase() + '</span> ' + (b.type || 'Room not set') + ' · ' + b.inD + (b.outD ? ' → ' + b.outD : '') + '</div>' + (perNight(b) ? '<div class="sub" style="margin-top:4px">' + peso(perNight(b)) + ' a night (guest paid)' + (netNight(b) ? ' · ' + peso(netNight(b)) + ' a night you keep' : '') + '</div>' : '') + '</div><span class="pill ' + p + '">' + r[0] + '</span></div></div>';
-  }).join('') : '<div class="card empty">No bookings on this day. The villa is free.</div>') + rateCard(sk) + '</div></section>';
+  }).join('') : '<div class="card empty">' + (nightState(sk).ext.length ? 'No booking in your sheet on this day.' : nightState(sk).st === 'part' ? 'One room is taken; the other room is free.' : 'No bookings on this day. The villa is free.') + '</div>') + nightState(sk).ext.map(function (c) { return '<div class="card"><div class="row"><div class="grow"><div class="title">Taken on ' + esc(c.site) + ' (' + UNITN[c.u] + ')</div><div class="sub">Not in your sheet. Add the booking, or ignore it if you blocked this date.</div></div><span class="pill warn">Calendar</span></div></div>'; }).join('') + rateCard(sk) + '</div></section>';
   return h;
 }
 function rateCard(k) {
